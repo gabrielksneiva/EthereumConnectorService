@@ -157,30 +157,38 @@ jobs:
 
   create_pr:
     name: Auto PR → develop
-    if: github.event_name == 'workflow_dispatch'
     needs: [build-test, codeql]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/github-script@v6
         with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+          github-token: ${{ secrets.GH_PAT }}
           script: |
             const { owner, repo } = context.repo
             const branch = context.ref.replace('refs/heads/', '')
 
+            if (!branch.startsWith('feature/')) return
             if (branch === 'develop') return
 
             const prs = await github.rest.pulls.list({
-              owner, repo,
+              owner,
+              repo,
               head: `${owner}:${branch}`,
               base: 'develop'
             })
-            if (prs.data.length) return
+
+            if (prs.data.length > 0) {
+              console.log('PR already exists')
+              return
+            }
 
             await github.rest.pulls.create({
-              owner, repo,
+              owner,
+              repo,
               head: branch,
               base: 'develop',
               title: `Auto PR: ${branch} → develop`,
-              body: 'PR criado automaticamente após CI.'
+              body: 'PR criado automaticamente após CI passar.'
             })
+
+

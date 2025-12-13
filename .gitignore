@@ -1,0 +1,73 @@
+# Binaries
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# Build & cache
+.gocache/
+.gocache/*
+.gotmp/
+testresults/
+coverage.out
+coverage-*.out
+test-output-*.txt
+*.coverprofile
+
+# Go module / pkg cache (local)
+pkg/
+pkg/*
+/bin/
+
+# Dependency directories
+vendor/
+
+# IDEs
+.vscode/
+.idea/
+*.iml
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Env files and secrets
+.env
+.env.*
+.secrets
+*.pem
+*.key
+
+# Logs
+*.log
+
+# Docker artifacts / overrides
+docker-compose.override.yml
+.docker
+docker/
+
+# Misc
+*.swp
+*.tmp
+*.cache
+
+# CI artifacts
+artifacts/
+.coverage
+*.prof
+
+# Editor temp files
+*~
+
+# Go coverage and profiling
+*.cov
+
+# Ignore local database files
+*.db
+
+# Optional: ignore IDE run configs
+.run/
+

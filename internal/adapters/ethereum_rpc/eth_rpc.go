@@ -86,7 +86,13 @@ func (e *EthRPC) rpcCall(ctx context.Context, method string, params interface{},
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if cerr := resp.Body.Close(); cerr != nil {
+			if e.logger != nil {
+				e.logger.Warn("failed closing response body", zap.Error(cerr))
+			}
+		}
+	}()
 	body, _ := io.ReadAll(resp.Body)
 
 	var envelope struct {

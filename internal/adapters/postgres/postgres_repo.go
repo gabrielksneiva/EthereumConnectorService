@@ -56,7 +56,7 @@ func (r *PostgresRepo) Save(ctx context.Context, tx *entity.Transaction) error {
 	if err != nil {
 		return err
 	}
-	_, err = r.db.ExecContext(ctx, `INSERT INTO transactions (id, payload, status, tx_hash, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6)`, tx.ID, payload, int(tx.Status), tx.TxHash, tx.CreatedAt, tx.UpdatedAt)
+	_, err = r.db.ExecContext(ctx, `INSERT INTO transactions (id, payload, status, tx_hash, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6)`, tx.ID, payload, tx.Status.String(), tx.TxHash, tx.CreatedAt, tx.UpdatedAt)
 	return err
 }
 
@@ -100,7 +100,7 @@ func (r *PostgresRepo) UpdateStatus(ctx context.Context, txID string, status ent
 	if err != nil {
 		return err
 	}
-	_, err = r.db.ExecContext(ctx, `UPDATE transactions SET payload=$1, status=$2, tx_hash=$3, updated_at=$4 WHERE id=$5`, payload, int(tx.Status), tx.TxHash, tx.UpdatedAt, tx.ID)
+	_, err = r.db.ExecContext(ctx, `UPDATE transactions SET payload=$1, status=$2, tx_hash=$3, updated_at=$4 WHERE id=$5`, payload, tx.Status.String(), tx.TxHash, tx.UpdatedAt, tx.ID)
 	return err
 }
 
@@ -128,14 +128,19 @@ func (r *PostgresRepo) FindByHash(ctx context.Context, hash string) (*entity.Tra
 	return unmarshalTx(payloadData)
 }
 
-func (r *PostgresRepo) ListPending(ctx context.Context, limit int) ([]*entity.Transaction, error) {
+func (r *PostgresRepo) ListPending(ctx context.Context, limit int) (res []*entity.Transaction, err error) {
 	q := `SELECT payload FROM transactions WHERE status=$1 ORDER BY created_at LIMIT $2`
-	rows, err := r.db.QueryxContext(ctx, q, int(entity.TxStatusPending), limit)
+	rows, err := r.db.QueryxContext(ctx, q, entity.TxStatusPending.String(), limit)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var res []*entity.Transaction
+	defer func() {
+		if cerr := rows.Close(); cerr != nil {
+			if err == nil {
+				err = cerr
+			}
+		}
+	}()
 	for rows.Next() {
 		var payloadData []byte
 		if err := rows.Scan(&payloadData); err != nil {

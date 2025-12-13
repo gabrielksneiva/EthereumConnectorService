@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"EthereumConnectorService/internal/adapters/eventbus"
@@ -76,6 +77,13 @@ func TestNewZapLoggerAndLifecycleRegistration(t *testing.T) {
 	}
 	if err := h.OnStop(context.Background()); err != nil {
 		t.Fatalf("OnStop failed: %v", err)
+	}
+}
+
+func TestErrFactoryNotFound_Message(t *testing.T) {
+	msg := ErrFactoryNotFound("myfactory").Error()
+	if !strings.Contains(msg, "myfactory") {
+		t.Fatalf("expected error message to include factory name, got %s", msg)
 	}
 }
 

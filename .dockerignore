@@ -1,0 +1,49 @@
+# Git and CI
+.git
+.github
+.gitignore
+
+# Node modules (if any)
+node_modules
+npm-debug.log
+
+# Build/test artifacts
+testresults
+**/testresults
+coverage.out
+coverage-*.out
+*.out
+*.coverprofile
+
+# Go build/cache
+.gocache
+.gocache/*
+pkg/
+pkg/*
+
+# Editor dirs
+.vscode
+.idea
+.DS_Store
+
+# Env and secrets
+.env
+.env.*
+.secrets
+*.pem
+*.key
+
+# Logs
+*.log
+
+# Docker build context helpers
+.dockerignore
+Dockerfile*
+
+# Misc
+*.tmp
+*.swp
+
+# CI and workflow configs (not needed in image)
+.github
+

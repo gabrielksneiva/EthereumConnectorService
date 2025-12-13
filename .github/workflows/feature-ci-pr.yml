@@ -157,6 +157,7 @@ jobs:
 
   create_pr:
     name: Auto PR → develop
+    if: github.event_name == 'workflow_dispatch'
     needs: [build-test, codeql]
     runs-on: ubuntu-latest
     steps:
@@ -166,6 +167,7 @@ jobs:
           script: |
             const { owner, repo } = context.repo
             const branch = context.ref.replace('refs/heads/', '')
+
             if (branch === 'develop') return
 
             const prs = await github.rest.pulls.list({

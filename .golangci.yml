@@ -1,0 +1,21 @@
+run:
+  timeout: 5m
+  modules-download-mode: readonly
+
+linters:
+  disable-all: true
+  enable:
+    - govet
+    - gofmt
+    - errcheck
+
+issues:
+  exclude-use-default: false
+
+linters-settings:
+  gofmt:
+    simplify: true
+
+# Skip generated files and vendor
+skip-dirs:
+  - vendor

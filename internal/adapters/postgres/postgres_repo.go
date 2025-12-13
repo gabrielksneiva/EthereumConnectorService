@@ -128,14 +128,19 @@ func (r *PostgresRepo) FindByHash(ctx context.Context, hash string) (*entity.Tra
 	return unmarshalTx(payloadData)
 }
 
-func (r *PostgresRepo) ListPending(ctx context.Context, limit int) ([]*entity.Transaction, error) {
+func (r *PostgresRepo) ListPending(ctx context.Context, limit int) (res []*entity.Transaction, err error) {
 	q := `SELECT payload FROM transactions WHERE status=$1 ORDER BY created_at LIMIT $2`
 	rows, err := r.db.QueryxContext(ctx, q, int(entity.TxStatusPending), limit)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var res []*entity.Transaction
+	defer func() {
+		if cerr := rows.Close(); cerr != nil {
+			if err == nil {
+				err = cerr
+			}
+		}
+	}()
 	for rows.Next() {
 		var payloadData []byte
 		if err := rows.Scan(&payloadData); err != nil {

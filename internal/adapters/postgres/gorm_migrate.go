@@ -47,7 +47,13 @@ func MigrateWithGorm(ctx context.Context, dsn string, logger *zap.Logger) error 
 	if err != nil {
 		return err
 	}
-	defer sqlDB.Close()
+	defer func() {
+		if cerr := sqlDB.Close(); cerr != nil {
+			if logger != nil {
+				logger.Warn("failed closing sql db", zap.Error(cerr))
+			}
+		}
+	}()
 
 	// Enable extension for UUID generation
 	if err := db.Exec(`CREATE EXTENSION IF NOT EXISTS "pgcrypto";`).Error; err != nil {

@@ -44,9 +44,10 @@ jobs:
           path: ~/.cache/golangci
           key: ${{ runner.os }}-golangci-${{ hashFiles('**/.golangci.yml') }}
       - name: Prepare Go env for linter
+        env:
+          GOWORK: off
         run: |
           set -e
-          go env -w GOWORK=off
           # Clean mod cache if it's corrupt or stale (best-effort)
           go clean -modcache || true
           go mod download

@@ -26,42 +26,40 @@ env:
 
 jobs:
   lint:
-    name: Lint (stable toolchain)
+    name: Lint
     runs-on: ubuntu-latest
-    env:
-      GOTOOLCHAIN: local
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Go (lint-safe)
+      - name: Set up Go
         uses: actions/setup-go@v4
         with:
-          go-version: '1.23.2'
+          go-version: '1.24.0'
+          cache: false
 
       - name: Prepare modules
         run: |
           go version
-          go env GOTOOLCHAIN
           go mod download
           go list ./... >/dev/null
 
       - name: Run golangci-lint
         uses: golangci/golangci-lint-action@v4
         with:
-          version: v1.59.0
+          # versão compatível com Go 1.24
+          version: v1.60.1
           args: >
             --timeout=10m
             --out-format=colored-line-number
             --tests=false
-
-
 
   fmt-check:
     name: Check formatting
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: |
+      - name: gofmt
+        run: |
           bad=$(gofmt -l .)
           [ -z "$bad" ] || (echo "$bad" && exit 1)
 
@@ -72,7 +70,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Go (project version)
+      - name: Set up Go
         uses: actions/setup-go@v4
         with:
           go-version: '1.24.0'
@@ -85,7 +83,8 @@ jobs:
             ${{ env.GOMODCACHE }}
           key: ${{ runner.os }}-go-1.24-${{ hashFiles('**/go.sum') }}
 
-      - run: go mod download
+      - name: Download deps
+        run: go mod download
 
       - name: Run unit tests
         run: |
@@ -125,10 +124,13 @@ jobs:
         ports: ['5432:5432']
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-go@v4
         with:
           go-version: '1.24.0'
-      - run: go test ./... -v -run Integration
+
+      - name: Run integration tests
+        run: go test ./... -v -run Integration
 
   create_pr:
     name: Auto PR → develop
@@ -144,7 +146,9 @@ jobs:
             if (branch === 'develop') return
 
             const prs = await github.rest.pulls.list({
-              owner, repo, head: `${owner}:${branch}`, base: 'develop'
+              owner, repo,
+              head: `${owner}:${branch}`,
+              base: 'develop'
             })
             if (prs.data.length) return
 

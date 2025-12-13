@@ -1,0 +1,98 @@
+{
+  "openapi": "3.0.0",
+  "info": {
+    "title": "Ethereum Connector Service",
+    "version": "1.0",
+    "description": "Service for Ethereum transaction orchestration"
+  },
+  "servers": [
+    { "url": "http://127.0.0.1:8080" }
+  ],
+  "paths": {
+    "/v1/health": {
+      "get": {
+        "summary": "Health check",
+        "operationId": "GetHealth",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "status": { "type": "string" } },
+                  "example": { "status": "ok" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/transaction": {
+      "post": {
+        "summary": "Create transaction",
+        "operationId": "CreateTransaction",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTxRequest"
+              },
+              "example": { "to": "0xabc...", "value": "1000000000000000000", "data": "0x" }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CreateTxResponse" },
+                "example": { "id": "<tx-id>" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/transaction/{id}": {
+      "get": {
+        "summary": "Get transaction by id",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/CreateTxResponse" }, "example": { "id": "<tx-id>" } }
+            }
+          },
+          "404": { "description": "Not found" }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "CreateTxRequest": {
+        "type": "object",
+        "properties": {
+          "to": { "type": "string", "description": "destination address (0x...)" },
+          "value": { "type": "string", "description": "value in wei as decimal string" },
+          "data": { "type": "string", "description": "hex-encoded data payload" }
+        },
+        "required": ["to","value"],
+        "example": { "to": "0xabc...", "value": "1000000000000000000", "data": "0x" }
+      },
+      "CreateTxResponse": {
+        "type": "object",
+        "properties": { "id": { "type": "string" } },
+        "required": ["id"],
+        "example": { "id": "<tx-id>" }
+      }
+    }
+  }
+}

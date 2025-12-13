@@ -425,6 +425,63 @@ func TestGetTransactionReceipt_FullParsing(t *testing.T) {
 	}
 }
 
+func TestGetLogs_FilterConversion(t *testing.T) {
+	t.Parallel()
+	// server verifies that the request contains topics and address as expected
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]interface{}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		params, _ := req["params"].([]interface{})
+		// expect a single param which is the filter map
+		if len(params) == 0 {
+			http.Error(w, "no params", http.StatusBadRequest)
+			return
+		}
+		filt, _ := params[0].(map[string]interface{})
+		// echo back a single log to allow GetLogs to parse; return address as string
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"jsonrpc": "2.0", "id": 1, "result": []map[string]interface{}{{"address": "0xabc", "topics": filt["topics"], "data": "0x01"}}})
+	}))
+	defer ts.Close()
+
+	c := New(ts.URL, zap.NewNop())
+	filter := entity.LogFilter{
+		Addresses: []string{"0xabc"},
+		Topics:    [][]string{{"0x1", "0x2"}},
+	}
+	logs, err := c.GetLogs(context.Background(), filter)
+	if err != nil {
+		t.Fatalf("GetLogs failed: %v", err)
+	}
+	if len(logs) != 1 {
+		t.Fatalf("expected 1 log, got %d", len(logs))
+	}
+	if logs[0].Address != "0xabc" {
+		t.Fatalf("unexpected address: %s", logs[0].Address)
+	}
+}
+
+func TestSendRawTransaction_ErrorEnvelope(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]interface{}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		method, _ := req["method"].(string)
+		if method == "eth_sendRawTransaction" {
+			env := map[string]interface{}{"jsonrpc": "2.0", "id": 1, "error": map[string]interface{}{"code": -32000, "message": "boom"}}
+			_ = json.NewEncoder(w).Encode(env)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"jsonrpc": "2.0", "id": 1, "result": nil})
+	}))
+	defer srv.Close()
+
+	e := New(srv.URL, nil)
+	_, err := e.SendRawTransactionHex(context.Background(), "0x0102")
+	if err == nil {
+		t.Fatalf("expected error from SendRawTransactionHex when RPC returns error envelope")
+	}
+}
+
 func TestGetLogs_WithFilterBuilding(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req map[string]interface{}

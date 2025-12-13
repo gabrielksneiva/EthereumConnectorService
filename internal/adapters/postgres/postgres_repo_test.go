@@ -3,15 +3,20 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
+	"math/big"
+	"regexp"
 	"testing"
 	"time"
 
 	"EthereumConnectorService/internal/domain/entity"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
+	"github.com/stretchr/testify/require"
 )
 
 func TestMarshalUnmarshalTx(t *testing.T) {
@@ -353,22 +358,77 @@ func TestFindByHash_NotFound(t *testing.T) {
 	}
 }
 
+func TestListPending_Success(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer db.Close()
+
+	sqlxdb := sqlx.NewDb(db, "pgx")
+	repo := NewPostgresRepo(sqlxdb)
+
+	// create a sample transaction and marshal
+	tx := entity.NewTransaction(uuid.New().String(), "0xfrom", nil, big.NewInt(123), 21000, big.NewInt(1), nil, nil)
+	b, err := json.Marshal(tx)
+	require.NoError(t, err)
+
+	rows := sqlmock.NewRows([]string{"payload"}).AddRow(b)
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT payload FROM transactions WHERE status=$1 ORDER BY created_at LIMIT $2")).
+		WithArgs(entity.TxStatusPending.String(), 10).
+		WillReturnRows(rows)
+
+	res, err := repo.ListPending(context.Background(), 10)
+	require.NoError(t, err)
+	require.Len(t, res, 1)
+	require.Equal(t, tx.ID, res[0].ID)
+
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestFindByHash_NotFoundAndError(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer db.Close()
+
+	sqlxdb := sqlx.NewDb(db, "pgx")
+	repo := NewPostgresRepo(sqlxdb)
+
+	// Simulate not found: return empty rows
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT payload FROM transactions WHERE tx_hash=$1")).
+		WithArgs("missing").
+		WillReturnRows(sqlmock.NewRows([]string{"payload"}))
+
+	tx, err := repo.FindByHash(context.Background(), "missing")
+	require.Error(t, err)
+	require.Nil(t, tx)
+
+	// Simulate DB error
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT payload FROM transactions WHERE tx_hash=$1")).
+		WithArgs("bad").
+		WillReturnError(driver.ErrBadConn)
+
+	tx, err = repo.FindByHash(context.Background(), "bad")
+	require.Error(t, err)
+	require.Nil(t, tx)
+
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
 func TestListPending_QueryError(t *testing.T) {
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("sqlmock new: %v", err)
-	}
-	sx := sqlx.NewDb(db, "postgres")
-	repo := NewPostgresRepo(sx)
+	require.NoError(t, err)
+	defer db.Close()
 
-	mock.ExpectQuery("SELECT payload FROM transactions WHERE status=\\$1 ORDER BY created_at LIMIT \\$2").WillReturnError(errors.New("query fail"))
-	_, err = repo.ListPending(context.Background(), 5)
-	if err == nil {
-		t.Fatalf("expected error from ListPending when query fails")
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("expectations: %v", err)
-	}
+	sqlxdb := sqlx.NewDb(db, "pgx")
+	repo := NewPostgresRepo(sqlxdb)
+
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT payload FROM transactions WHERE status=$1 ORDER BY created_at LIMIT $2")).
+		WithArgs("pending", 100).
+		WillReturnError(driver.ErrBadConn)
+
+	_, err = repo.ListPending(context.Background(), 100)
+	require.Error(t, err)
+
+	require.NoError(t, mock.ExpectationsWereMet())
 }
 
 func TestSave_SetsTimestamps(t *testing.T) {
@@ -413,4 +473,25 @@ func TestListPending_Empty(t *testing.T) {
 		t.Fatalf("expected empty list, got %v", list)
 	}
 	_ = mock.ExpectationsWereMet()
+}
+
+func TestListPending_UnmarshalError(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock new: %v", err)
+	}
+	sx := sqlx.NewDb(db, "postgres")
+	repo := NewPostgresRepo(sx)
+
+	// return a row with invalid JSON payload to trigger unmarshal error in ListPending
+	rows := sqlmock.NewRows([]string{"payload"}).AddRow([]byte("not-json"))
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT payload FROM transactions WHERE status=$1 ORDER BY created_at LIMIT $2")).WillReturnRows(rows)
+
+	_, err = repo.ListPending(context.Background(), 5)
+	if err == nil {
+		t.Fatalf("expected unmarshal error from ListPending")
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("expectations: %v", err)
+	}
 }

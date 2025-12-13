@@ -296,6 +296,29 @@ func TestPostInvalidBodyReturns400(t *testing.T) {
 	}
 }
 
+func TestPostWithBadDataIgnored(t *testing.T) {
+	t.Parallel()
+	repo := &memRepo2{}
+	svc := service.NewTransactionService(repo, nil, nil, nil, nopPub{}, zap.NewNop())
+	srv, err := NewFiberServer(zap.NewNop(), svc)
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+
+	// send Data with invalid hex; handler should ignore and still accept
+	body := map[string]string{"to": "0xabc", "value": "1", "data": "0xzz"}
+	bb, _ := json.Marshal(body)
+	req := httptest.NewRequest("POST", "/v1/transaction", bytes.NewReader(bb))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := srv.app.Test(req)
+	if err != nil {
+		t.Fatalf("post request failed: %v", err)
+	}
+	if resp.StatusCode != 202 {
+		t.Fatalf("expected 202 got %d", resp.StatusCode)
+	}
+}
+
 func TestGetMissingIDReturns400(t *testing.T) {
 	t.Parallel()
 	repo := &memRepo2{}

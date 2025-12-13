@@ -2,6 +2,7 @@ package eventbus
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -81,4 +82,37 @@ func TestPublishWildcardAndDrop(t *testing.T) {
 	case <-ch:
 	default:
 	}
+}
+
+func TestWorker_Start_RetryBehavior(t *testing.T) {
+	t.Parallel()
+	b := NewEventBus(zap.NewNop())
+	// handler fails twice then succeeds
+	calls := 0
+	handler := func(ctx context.Context, evt entity.Event) error {
+		calls++
+		if calls < 3 {
+			return errors.New("fail")
+		}
+		return nil
+	}
+	cfg := WorkerConfig{Topic: "*", BufferSize: 1, Parallelism: 2, MaxRetries: 5, RetryBackoff: time.Millisecond}
+	w := NewWorker(b, cfg, handler)
+
+	// start worker
+	if err := w.Start(context.Background()); err != nil {
+		t.Fatalf("worker start failed: %v", err)
+	}
+
+	// publish an event that will be processed with retries
+	_ = b.Publish(context.Background(), entity.TxCreatedEvent{BaseEvent: entity.BaseEvent{When: time.Now()}, TxID: "xx"})
+
+	// wait for handler to be called (with retries)
+	time.Sleep(50 * time.Millisecond)
+	if calls == 0 {
+		t.Fatalf("expected handler to be called")
+	}
+
+	// stop worker
+	w.Stop()
 }

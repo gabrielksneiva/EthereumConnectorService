@@ -6,7 +6,7 @@
 *.dylib
 *.test
 *.out
-
+*.sh
 # Build & cache
 .gocache/
 .gocache/*

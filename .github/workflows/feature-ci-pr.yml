@@ -43,12 +43,21 @@ jobs:
         with:
           path: ~/.cache/golangci
           key: ${{ runner.os }}-golangci-${{ hashFiles('**/.golangci.yml') }}
+      - name: Prepare Go env for linter
+        run: |
+          set -e
+          go env -w GOWORK=off
+          # Clean mod cache if it's corrupt or stale (best-effort)
+          go clean -modcache || true
+          go mod download
+          # Force loading packages and export data with the selected Go version
+          go list -deps ./... >/dev/null
 
       - name: Run golangci-lint
         uses: golangci/golangci-lint-action@v4
         with:
           version: v1.59.0
-          args: --timeout=5m
+          args: --timeout=10m
 
   fmt-check:
     name: Check formatting (gofmt)

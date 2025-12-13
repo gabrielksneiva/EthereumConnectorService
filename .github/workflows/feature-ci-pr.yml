@@ -28,6 +28,8 @@ jobs:
   lint:
     name: Lint (stable toolchain)
     runs-on: ubuntu-latest
+    env:
+      GOTOOLCHAIN: local
     steps:
       - uses: actions/checkout@v4
 
@@ -38,6 +40,8 @@ jobs:
 
       - name: Prepare modules
         run: |
+          go version
+          go env GOTOOLCHAIN
           go mod download
           go list ./... >/dev/null
 
@@ -49,6 +53,7 @@ jobs:
             --timeout=10m
             --out-format=colored-line-number
             --tests=false
+
 
   fmt-check:
     name: Check formatting

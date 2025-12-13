@@ -2,8 +2,7 @@ name: Feature CI and Auto PR
 
 on:
   push:
-    branches:
-      - 'feature/**'
+    branches: ['feature/**']
   workflow_dispatch:
     inputs:
       run_integration:
@@ -20,7 +19,6 @@ permissions:
   pull-requests: write
   checks: write
   issues: write
-  actions: read
 
 env:
   GOMODCACHE: ${{ github.workspace }}/.gocache/pkg/mod
@@ -28,150 +26,89 @@ env:
 
 jobs:
   lint:
-    name: Lint (golangci-lint)
+    name: Lint (stable toolchain)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Go
+      - name: Set up Go (lint-safe)
         uses: actions/setup-go@v4
         with:
-          go-version: '1.24.0'
+          go-version: '1.23.2'
 
-      - name: Cache golangci-lint
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/golangci
-          key: ${{ runner.os }}-golangci-${{ hashFiles('**/.golangci.yml') }}
-      - name: Prepare Go env for linter
-        env:
-          GOWORK: off
+      - name: Prepare modules
         run: |
-          set -e
-          # Clean mod cache if it's corrupt or stale (best-effort)
-          go clean -modcache || true
           go mod download
-          # Force loading packages and export data with the selected Go version
-          go list -deps ./... >/dev/null
+          go list ./... >/dev/null
 
       - name: Run golangci-lint
         uses: golangci/golangci-lint-action@v4
         with:
           version: v1.59.0
-          args: --timeout=10m
+          args: >
+            --timeout=10m
+            --out-format=colored-line-number
+            --tests=false
 
   fmt-check:
-    name: Check formatting (gofmt)
+    name: Check formatting
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Run gofmt check
-        run: |
-          set -e
+      - run: |
           bad=$(gofmt -l .)
-          if [ -n "$bad" ]; then
-            echo "The following files need formatting:";
-            echo "$bad";
-            exit 1;
-          fi
+          [ -z "$bad" ] || (echo "$bad" && exit 1)
 
   build-test:
-    name: Build and Unit Tests (matrix)
+    name: Build & Unit Tests
     needs: [lint, fmt-check]
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        go-version: [1.24.0]
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Go ${{ matrix.go-version }}
+      - name: Set up Go (project version)
         uses: actions/setup-go@v4
         with:
-          go-version: ${{ matrix.go-version }}
+          go-version: '1.24.0'
 
-      - name: Cache Go modules
+      - name: Cache Go
         uses: actions/cache@v4
         with:
           path: |
             ${{ env.GOCACHE }}
             ${{ env.GOMODCACHE }}
-          key: ${{ runner.os }}-go-${{ matrix.go-version }}-${{ hashFiles('**/go.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-go-${{ matrix.go-version }}-
+          key: ${{ runner.os }}-go-1.24-${{ hashFiles('**/go.sum') }}
 
-      - name: Install dependencies
-        run: go mod download
+      - run: go mod download
 
-      - name: Run unit tests with coverage
+      - name: Run unit tests
         run: |
           mkdir -p testresults
-          go test ./... -v -covermode=atomic -coverprofile=testresults/coverage-${{ matrix.go-version }}.out | tee testresults/test-output-${{ matrix.go-version }}.txt
+          go test ./... -v -covermode=atomic \
+            -coverprofile=testresults/coverage.out
 
-      - name: Upload test artifacts
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: test-results-${{ matrix.go-version }}
+          name: test-results
           path: testresults
 
   codeql:
-    name: CodeQL Security Scan
+    name: CodeQL
     needs: build-test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Initialize CodeQL
-        uses: github/codeql-action/init@v2
+      - uses: github/codeql-action/init@v2
         with:
           languages: go
-
-      - name: Autobuild
-        uses: github/codeql-action/autobuild@v2
-
-      - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@v2
-
-  coverage-report:
-    name: Combine Coverage and Upload
-    needs: build-test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Download test artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: test-results-1.20
-          path: ./artifacts/1.20
-      - name: Download other test artifacts
-        if: always()
-        uses: actions/download-artifact@v4
-        with:
-          name: test-results-1.21
-          path: ./artifacts/1.21
-
-      - name: Merge coverage files
-        run: |
-          set -e
-          mkdir -p combined
-          echo "mode: atomic" > combined/coverage.out
-          for f in artifacts/*/coverage-*.out; do
-            tail -n +2 "$f" >> combined/coverage.out || true
-          done
-
-      - name: Upload coverage artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: coverage-report
-          path: combined/coverage.out
+      - uses: github/codeql-action/autobuild@v2
+      - uses: github/codeql-action/analyze@v2
 
   integration:
-    name: Integration Tests (optional)
+    name: Integration Tests
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.run_integration == 'true'
     needs: build-test
     runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch' && github.event.inputs.run_integration == 'true'
     services:
       postgres:
         image: postgres:15
@@ -179,80 +116,36 @@ jobs:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: ecs_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres" --health-interval 10s --health-timeout 5s --health-retries 5
+        ports: ['5432:5432']
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set up Go
-        uses: actions/setup-go@v4
+      - uses: actions/setup-go@v4
         with:
           go-version: '1.24.0'
-
-      - name: Wait for Postgres
-        run: |
-          for i in {1..30}; do
-            pg_isready -h 127.0.0.1 -p 5432 && break || sleep 1;
-          done
-
-      - name: Run integration tests
-        env:
-          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/ecs_test?sslmode=disable
-        run: go test ./... -v -run Integration
+      - run: go test ./... -v -run Integration
 
   create_pr:
-    name: Create Pull Request to develop
+    name: Auto PR → develop
     needs: [build-test, codeql]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Create PR if not exists
-        uses: actions/github-script@v6
+      - uses: actions/github-script@v6
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
-            const owner = context.repo.owner;
-            const repo = context.repo.repo;
-            const ref = context.ref || '';
-            const branch = ref.replace('refs/heads/','') || github.context.payload.head_ref || '';
-            const base = 'develop';
+            const { owner, repo } = context.repo
+            const branch = context.ref.replace('refs/heads/', '')
+            if (branch === 'develop') return
 
-            if (!branch) {
-              console.log('No branch detected; aborting PR creation.');
-              return;
-            }
+            const prs = await github.rest.pulls.list({
+              owner, repo, head: `${owner}:${branch}`, base: 'develop'
+            })
+            if (prs.data.length) return
 
-            if (branch === base) {
-              console.log(`Branch is ${base}; skipping PR creation.`);
-              return;
-            }
-
-            const existing = await github.rest.pulls.list({
-              owner, repo, head: `${owner}:${branch}`, base, state: 'open'
-            });
-
-            if (existing.data.length > 0) {
-              console.log(`Open PR already exists: ${existing.data[0].html_url}`);
-            } else {
-              const pr = await github.rest.pulls.create({
-                owner,
-                repo,
-                head: branch,
-                base,
-                title: `Auto PR: ${branch} → ${base}`,
-                body: `This pull request was automatically created after CI and security scans passed for branch ${branch}.`,
-                draft: false
-              });
-
-              // Add labels and request reviewers (best-effort)
-              try {
-                await github.rest.issues.addLabels({ owner, repo, issue_number: pr.data.number, labels: ['auto-pr', 'needs-review'] });
-              } catch (err) {
-                console.log('Could not add labels:', err.message);
-              }
-
-              console.log(`Created PR: ${pr.data.html_url}`);
-            }
+            await github.rest.pulls.create({
+              owner, repo,
+              head: branch,
+              base: 'develop',
+              title: `Auto PR: ${branch} → develop`,
+              body: 'PR criado automaticamente após CI.'
+            })

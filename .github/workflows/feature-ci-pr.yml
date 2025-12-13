@@ -34,7 +34,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v4
         with:
-          go-version: '1.24.0'
+          go-version: '1.25.4'
           cache: false
 
       - name: Prepare modules
@@ -73,7 +73,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v4
         with:
-          go-version: '1.24.0'
+          go-version: '1.25.4'
 
       - name: Cache Go
         uses: actions/cache@v4
@@ -114,6 +114,8 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.run_integration == 'true'
     needs: build-test
     runs-on: ubuntu-latest
+    env:
+      RUN_INTEGRATION: ${{ github.event.inputs.run_integration }}
     services:
       postgres:
         image: postgres:15
@@ -127,10 +129,13 @@ jobs:
 
       - uses: actions/setup-go@v4
         with:
-          go-version: '1.24.0'
+          go-version: '1.25.4'
 
       - name: Run integration tests
-        run: go test ./... -v -run Integration
+        run: |
+          go version
+          GOWORK=off go mod download
+          GOWORK=off go test ./internal/adapters/postgres ./internal/adapters/http -v -run Integration
 
   create_pr:
     name: Auto PR → develop

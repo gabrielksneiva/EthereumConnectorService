@@ -63,6 +63,13 @@ func MigrateWithGorm(ctx context.Context, dsn string, logger *zap.Logger) error 
 	if err := db.AutoMigrate(&TransactionGorm{}); err != nil {
 		return err
 	}
+	// Clean up any legacy empty-string tx_hash values so unique index creation won't fail
+	if err := db.Exec(`UPDATE transactions SET tx_hash = NULL WHERE tx_hash = ''`).Error; err != nil {
+		// non-fatal: log and continue
+		if logger != nil {
+			logger.Warn("failed cleaning empty tx_hash values", zap.Error(err))
+		}
+	}
 
 	// Ensure indexes exist (AutoMigrate may create some, be explicit)
 	if err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_transactions_tx_hash ON transactions (tx_hash);`).Error; err != nil {

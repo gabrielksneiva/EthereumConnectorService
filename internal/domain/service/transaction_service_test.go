@@ -85,10 +85,10 @@ type mockSender struct {
 	err    error
 }
 
-func (m *mockSender) SendRawTransaction(ctx context.Context, signedTx []byte) (string, error) {
+func (m *mockSender) SendRawTransaction(ctx context.Context, chain string, signedTx []byte) (string, error) {
 	return m.txHash, m.err
 }
-func (m *mockSender) SendRawTransactionHex(ctx context.Context, signedTxHex string) (string, error) {
+func (m *mockSender) SendRawTransactionHex(ctx context.Context, chain string, signedTxHex string) (string, error) {
 	return m.txHash, m.err
 }
 
@@ -108,6 +108,9 @@ func (m *mockQuery) GetLogs(ctx context.Context, f entity.LogFilter) ([]entity.L
 	return nil, nil
 }
 func (m *mockQuery) GetBlockNumber(ctx context.Context) (uint64, error) { return 0, nil }
+func (m *mockQuery) EstimateFees(ctx context.Context, chain string) (*big.Int, *big.Int, error) {
+	return big.NewInt(1), big.NewInt(2), nil
+}
 
 type mockPublisher struct{ published []entity.Event }
 
@@ -143,13 +146,13 @@ func TestCreateTransaction_success(t *testing.T) {
 func TestSignAndSend_notfound_and_invalidstate(t *testing.T) {
 	repo := &mockRepo{byID: map[string]*entity.Transaction{}}
 	svc := NewTransactionService(repo, &mockSigner{}, &mockSender{}, &mockQuery{}, &mockPublisher{}, zap.NewNop())
-	_, err := svc.SignAndSend(context.Background(), "no")
+	_, err := svc.SignAndSend(context.Background(), "no", "")
 	if err != ErrTxNotFound {
 		t.Fatalf("expected ErrTxNotFound, got %v", err)
 	}
 
 	repo.byID["x"] = &entity.Transaction{ID: "x", Status: entity.TxStatusSent}
-	_, err = svc.SignAndSend(context.Background(), "x")
+	_, err = svc.SignAndSend(context.Background(), "x", "")
 	if err != ErrInvalidTxState {
 		t.Fatalf("expected ErrInvalidTxState, got %v", err)
 	}
@@ -161,7 +164,7 @@ func TestSignAndSend_signFail_and_sendFail_and_success(t *testing.T) {
 
 	// signer fails
 	svc := NewTransactionService(repo, &mockSigner{nil, errors.New("signerr")}, &mockSender{}, &mockQuery{}, pub, zap.NewNop())
-	_, err := svc.SignAndSend(context.Background(), "a")
+	_, err := svc.SignAndSend(context.Background(), "a", "")
 	if err == nil {
 		t.Fatal("expected sign error")
 	}
@@ -169,7 +172,7 @@ func TestSignAndSend_signFail_and_sendFail_and_success(t *testing.T) {
 	// signer succeed but sender fails
 	repo.byID["b"] = &entity.Transaction{ID: "b", Status: entity.TxStatusPending}
 	svc2 := NewTransactionService(repo, &mockSigner{[]byte{1, 2, 3}, nil}, &mockSender{"", errors.New("senderr")}, &mockQuery{}, pub, zap.NewNop())
-	_, err = svc2.SignAndSend(context.Background(), "b")
+	_, err = svc2.SignAndSend(context.Background(), "b", "")
 	if err == nil {
 		t.Fatal("expected send error")
 	}
@@ -177,7 +180,7 @@ func TestSignAndSend_signFail_and_sendFail_and_success(t *testing.T) {
 	// success
 	repo.byID["c"] = &entity.Transaction{ID: "c", Status: entity.TxStatusPending}
 	svc3 := NewTransactionService(repo, &mockSigner{[]byte{4, 5}, nil}, &mockSender{"0xHASH", nil}, &mockQuery{}, pub, zap.NewNop())
-	h, err := svc3.SignAndSend(context.Background(), "c")
+	h, err := svc3.SignAndSend(context.Background(), "c", "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -221,5 +224,178 @@ func TestGetByID_ListPending(t *testing.T) {
 	list, err := svc.ListPending(context.Background(), 10)
 	if err != nil || len(list) == 0 {
 		t.Fatalf("expected pending list, got %v err %v", list, err)
+	}
+}
+
+// --- Additional helper tests ---------------------------------------------
+func TestSignerAddress_noSigner_and_success(t *testing.T) {
+	svc := NewTransactionService(&mockRepo{}, nil, &mockSender{}, &mockQuery{}, &mockPublisher{}, zap.NewNop())
+	if _, err := svc.SignerAddress(context.Background()); err == nil {
+		t.Fatalf("expected error when signer not configured")
+	}
+
+	svc2 := NewTransactionService(&mockRepo{}, &mockSigner{}, &mockSender{}, &mockQuery{}, &mockPublisher{}, zap.NewNop())
+	addr, err := svc2.SignerAddress(context.Background())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if addr != "0xaddr" {
+		t.Fatalf("unexpected address: %s", addr)
+	}
+}
+
+type fakeQueryBN struct {
+	nonce uint64
+	bal   *big.Int
+	err   error
+}
+
+func (f *fakeQueryBN) GetBalance(ctx context.Context, address string) (*big.Int, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.bal, nil
+}
+func (f *fakeQueryBN) GetNonce(ctx context.Context, address string) (uint64, error) {
+	return f.nonce, f.err
+}
+func (f *fakeQueryBN) GetTransactionReceipt(ctx context.Context, txHash string) (*entity.Receipt, error) {
+	return nil, nil
+}
+func (f *fakeQueryBN) GetLogs(ctx context.Context, filter entity.LogFilter) ([]entity.Log, error) {
+	return nil, nil
+}
+func (f *fakeQueryBN) GetBlockNumber(ctx context.Context) (uint64, error) { return 0, nil }
+func (f *fakeQueryBN) EstimateFees(ctx context.Context, chain string) (*big.Int, *big.Int, error) {
+	return big.NewInt(1), big.NewInt(2), nil
+}
+
+func TestNextNonce_noQuery_and_success(t *testing.T) {
+	svc := NewTransactionService(&mockRepo{}, &mockSigner{}, &mockSender{}, nil, &mockPublisher{}, zap.NewNop())
+	if _, err := svc.NextNonce(context.Background(), "0x1"); err == nil {
+		t.Fatalf("expected error when query port not configured")
+	}
+
+	q := &fakeQueryBN{nonce: 42}
+	svc2 := NewTransactionService(&mockRepo{}, &mockSigner{}, &mockSender{}, q, &mockPublisher{}, zap.NewNop())
+	n, err := svc2.NextNonce(context.Background(), "0x1")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if n != 42 {
+		t.Fatalf("expected nonce 42, got %d", n)
+	}
+}
+
+func TestBalance_noQuery_and_success(t *testing.T) {
+	svc := NewTransactionService(&mockRepo{}, &mockSigner{}, &mockSender{}, nil, &mockPublisher{}, zap.NewNop())
+	if _, err := svc.Balance(context.Background(), "0x1"); err == nil {
+		t.Fatalf("expected error when query port not configured")
+	}
+
+	q := &fakeQueryBN{bal: big.NewInt(12345)}
+	svc2 := NewTransactionService(&mockRepo{}, &mockSigner{}, &mockSender{}, q, &mockPublisher{}, zap.NewNop())
+	b, err := svc2.Balance(context.Background(), "0x1")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if b.Cmp(big.NewInt(12345)) != 0 {
+		t.Fatalf("unexpected balance: %s", b.String())
+	}
+}
+
+// --- SignAndSend additional cases ----------------------------------------
+func TestSignAndSend_insufficientBalance(t *testing.T) {
+	// repo with tx that has From set, small balance will cause insufficient
+	repo := &mockRepo{byID: map[string]*entity.Transaction{"txb": {ID: "txb", Status: entity.TxStatusPending, From: "0xfrom", Value: big.NewInt(1), Gas: 1}}}
+	pub := &mockPublisher{}
+	q := &fakeQueryBN{bal: big.NewInt(1)} // balance 1, cost will be >1
+	svc := NewTransactionService(repo, &mockSigner{[]byte{1}, nil}, &mockSender{}, q, pub, zap.NewNop())
+	_, err := svc.SignAndSend(context.Background(), "txb", "")
+	if err == nil {
+		t.Fatalf("expected insufficient balance error")
+	}
+	// ensure status updated to failed
+	ups, ok := repo.updated["txb"]
+	if !ok || len(ups) == 0 {
+		t.Fatalf("expected repo.UpdateStatus called")
+	}
+}
+
+type retrySender struct{ calls int }
+
+func (r *retrySender) SendRawTransaction(ctx context.Context, chain string, signedTx []byte) (string, error) {
+	r.calls++
+	if r.calls == 1 {
+		return "", errors.New("nonce too low")
+	}
+	return "0xOK", nil
+}
+func (r *retrySender) SendRawTransactionHex(ctx context.Context, chain string, signedTxHex string) (string, error) {
+	return "", nil
+}
+
+func TestSignAndSend_nonceRetry_success(t *testing.T) {
+	repo := &mockRepo{byID: map[string]*entity.Transaction{"r": {ID: "r", Status: entity.TxStatusPending, From: "0xfrom", Gas: 1}}}
+	pub := &mockPublisher{}
+	q := &fakeQueryBN{nonce: 7, bal: big.NewInt(100000)}
+	sender := &retrySender{}
+	svc := NewTransactionService(repo, &mockSigner{[]byte{9}, nil}, sender, q, pub, zap.NewNop())
+	h, err := svc.SignAndSend(context.Background(), "r", "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if h != "0xOK" {
+		t.Fatalf("unexpected hash: %s", h)
+	}
+}
+
+func TestSignAndSend_retryAllFail_FinalFailure(t *testing.T) {
+	// sender always returns nonce-related error -> service should retry then mark failed
+	repo := &mockRepo{byID: map[string]*entity.Transaction{"z": {ID: "z", Status: entity.TxStatusPending, From: "0xfrom", Gas: 1}}}
+	pub := &mockPublisher{}
+	q := &fakeQueryBN{nonce: 1, bal: big.NewInt(100000)}
+	sender := &mockSender{"", errors.New("nonce too low")}
+	svc := NewTransactionService(repo, &mockSigner{[]byte{1, 2}, nil}, sender, q, pub, zap.NewNop())
+	_, err := svc.SignAndSend(context.Background(), "z", "")
+	if err == nil {
+		t.Fatalf("expected final failure after retries")
+	}
+	// ensure repo updated to failed
+	ups, ok := repo.updated["z"]
+	if !ok || len(ups) == 0 {
+		t.Fatalf("expected repo.UpdateStatus called for failure")
+	}
+}
+
+type feeFailQuery struct{}
+
+func (f *feeFailQuery) GetBalance(ctx context.Context, address string) (*big.Int, error) {
+	return big.NewInt(1000000), nil
+}
+func (f *feeFailQuery) GetNonce(ctx context.Context, address string) (uint64, error) { return 0, nil }
+func (f *feeFailQuery) GetTransactionReceipt(ctx context.Context, txHash string) (*entity.Receipt, error) {
+	return nil, nil
+}
+func (f *feeFailQuery) GetLogs(ctx context.Context, f2 entity.LogFilter) ([]entity.Log, error) {
+	return nil, nil
+}
+func (f *feeFailQuery) GetBlockNumber(ctx context.Context) (uint64, error) { return 0, nil }
+func (f *feeFailQuery) EstimateFees(ctx context.Context, chain string) (*big.Int, *big.Int, error) {
+	return nil, nil, errors.New("rpc fail")
+}
+
+func TestSignAndSend_EstimateFeesFailButSendSucceeds(t *testing.T) {
+	repo := &mockRepo{byID: map[string]*entity.Transaction{"f": {ID: "f", Status: entity.TxStatusPending, From: "0xfrom", Gas: 1}}}
+	pub := &mockPublisher{}
+	q := &feeFailQuery{}
+	sender := &mockSender{"0xGOOD", nil}
+	svc := NewTransactionService(repo, &mockSigner{[]byte{9}, nil}, sender, q, pub, zap.NewNop())
+	h, err := svc.SignAndSend(context.Background(), "f", "")
+	if err != nil {
+		t.Fatalf("unexpected error despite fee estimate failure: %v", err)
+	}
+	if h != "0xGOOD" {
+		t.Fatalf("unexpected hash: %s", h)
 	}
 }

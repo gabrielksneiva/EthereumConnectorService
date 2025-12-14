@@ -11,10 +11,10 @@ import (
 func TestNoopEthMethodsReturnUnsupported(t *testing.T) {
 	t.Parallel()
 	n := NewNoop()
-	if _, err := n.SendRawTransaction(context.Background(), []byte{0x1}); err == nil {
+	if _, err := n.SendRawTransaction(context.Background(), "", []byte{0x1}); err == nil {
 		t.Fatalf("expected error from SendRawTransaction")
 	}
-	if _, err := n.SendRawTransactionHex(context.Background(), "0x01"); err == nil {
+	if _, err := n.SendRawTransactionHex(context.Background(), "", "0x01"); err == nil {
 		t.Fatalf("expected error from SendRawTransactionHex")
 	}
 	if _, err := n.GetBalance(context.Background(), "0x0"); err == nil {
@@ -36,7 +36,7 @@ func TestNoopEthMethodsReturnUnsupported(t *testing.T) {
 		t.Fatalf("expected error from GetLogs")
 	}
 	// Also assert the exported error is ports.ErrUnsupported
-	if _, err := n.SendRawTransaction(context.Background(), nil); err != ports.ErrUnsupported {
+	if _, err := n.SendRawTransaction(context.Background(), "", nil); err != ports.ErrUnsupported {
 		t.Fatalf("expected ports.ErrUnsupported, got %v", err)
 	}
 }

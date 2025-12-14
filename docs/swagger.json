@@ -29,7 +29,7 @@
         }
       }
     },
-    "/v1/transaction": {
+    "/v1/transaction/{id}": {
       "post": {
         "summary": "Create transaction",
         "operationId": "CreateTransaction",
@@ -40,12 +40,32 @@
               "schema": {
                 "$ref": "#/components/schemas/CreateTxRequest"
               },
-              "example": { "to": "0xabc...", "value": "1000000000000000000", "data": "0x" }
+              "example": { "to": "0x794d29E6bC88C9D51294dDbD0a878C371a2FE40a", "value": "5000000000000000", "gas": 21000, "max_priority_fee_per_gas": "1000000000", "max_fee_per_gas": "2000000000", "data": "0x" }
             }
           }
         },
         "responses": {
           "202": {
+    "/v1/account/{address}": {
+      "get": {
+        "summary": "Get account balance and pending nonce",
+        "parameters": [
+          { "name": "address", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AccountResponse" },
+                "example": { "address": "0x794d29E6bC88C9D51294dDbD0a878C371a2FE40a", "balance": "5000000000000000", "nonce": 12 }
+              }
+            }
+          },
+          "404": { "description": "Not found" }
+        }
+      }
+    }
             "description": "Accepted",
             "content": {
               "application/json": {
@@ -82,16 +102,34 @@
         "properties": {
           "to": { "type": "string", "description": "destination address (0x...)" },
           "value": { "type": "string", "description": "value in wei as decimal string" },
-          "data": { "type": "string", "description": "hex-encoded data payload" }
+          "data": { "type": "string", "description": "hex-encoded data payload" },
+          "gas": { "type": "integer", "description": "gas limit (units)" },
+          "gas_price": { "type": "string", "description": "legacy gas price in wei (decimal string)" },
+          "max_priority_fee_per_gas": { "type": "string", "description": "EIP-1559 priority fee (tip) in wei" },
+          "max_fee_per_gas": { "type": "string", "description": "EIP-1559 max fee (fee cap) in wei" },
+          "nonce": { "type": "integer", "description": "optional explicit nonce (if omitted service may fetch pending nonce)" },
+          "chain": { "type": "string", "description": "logical chain name (optional)" },
+          "chain_id": { "type": "integer", "description": "chain id (optional)" }
         },
         "required": ["to","value"],
-        "example": { "to": "0xabc...", "value": "1000000000000000000", "data": "0x" }
+        "example": { "to": "0x794d29E6bC88C9D51294dDbD0a878C371a2FE40a", "value": "5000000000000000", "gas": 21000, "max_priority_fee_per_gas": "1000000000", "max_fee_per_gas": "2000000000", "data": "0x" }
       },
       "CreateTxResponse": {
         "type": "object",
         "properties": { "id": { "type": "string" } },
         "required": ["id"],
         "example": { "id": "<tx-id>" }
+      }
+      ,
+      "AccountResponse": {
+        "type": "object",
+        "properties": {
+          "address": { "type": "string" },
+          "balance": { "type": "string", "description": "balance in wei as decimal string" },
+          "nonce": { "type": "integer", "description": "pending nonce" }
+        },
+        "required": ["address","balance","nonce"],
+        "example": { "address": "0x794d29E6bC88C9D51294dDbD0a878C371a2FE40a", "balance": "5000000000000000", "nonce": 12 }
       }
     }
   }

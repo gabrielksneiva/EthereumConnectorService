@@ -5,7 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	eth "EthereumConnectorService/internal/adapters/ethereum_rpc"
 	"EthereumConnectorService/internal/adapters/eventbus"
+	wallet "EthereumConnectorService/internal/adapters/wallet"
 	"EthereumConnectorService/internal/domain/entity"
 	"EthereumConnectorService/internal/domain/ports"
 	"EthereumConnectorService/internal/domain/service"
@@ -124,7 +126,7 @@ func TestProvideAdaptersAndWallet(t *testing.T) {
 	}
 
 	// ProvideEthereumRPC should return adapters (uses NewFromEnv)
-	sender, query, err := ProvideEthereumRPC(nil)
+	sender, query, err := ProvideEthereumRPC(zap.NewNop(), nil)
 	if err != nil {
 		t.Fatalf("ProvideEthereumRPC returned error: %v", err)
 	}
@@ -153,5 +155,44 @@ func TestOpenPostgresDB_Failure(t *testing.T) {
 	_, err := OpenPostgresDB()
 	if err == nil {
 		t.Fatalf("expected error opening postgres DB when none available")
+	}
+}
+
+// Smoke test exercising small constructors across packages to increase coverage.
+func TestSmoke_Constructors(t *testing.T) {
+	// logger
+	l, err := NewZapLogger()
+	if err != nil {
+		t.Fatalf("NewZapLogger err: %v", err)
+	}
+	_ = l.Sync()
+
+	// registry basic usage
+	r := NewRegistry()
+	r.RegisterSigner("s1", func() (ports.WalletSignerPort, error) { return nil, nil })
+
+	// eventbus simple publish
+	b := eventbus.NewEventBus(zap.NewNop())
+	_ = b.Publish(context.Background(), entity.TxCreatedEvent{})
+
+	// ethereum noop
+	n := eth.NewNoop()
+	if _, err := n.GetBalance(context.Background(), "0x0"); err == nil {
+		t.Fatalf("expected unsupported from noop GetBalance")
+	}
+
+	// wallet.New with known test key should succeed
+	key := "60d370a5f1359dfdac6bb160a095cc52d2b827d824f99ebeb413af888bdeea83"
+	s, err := wallet.New(key)
+	if err != nil {
+		t.Fatalf("wallet.New err: %v", err)
+	}
+	if _, err := s.Address(context.Background()); err != nil {
+		t.Fatalf("wallet.Address err: %v", err)
+	}
+
+	// eventbus shutdown should not error
+	if err := b.Shutdown(context.Background()); err != nil {
+		t.Fatalf("eventbus shutdown: %v", err)
 	}
 }

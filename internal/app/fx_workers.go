@@ -31,7 +31,13 @@ func RegisterWorkers(lc fx.Lifecycle, bus *eventbus.EventBus, txSvc *service.Tra
 		sug.Infow("event.received", "type", created.Type(), "tx_id", created.TxID)
 
 		sug.Infow("tx.sign_and_send.start", "tx_id", created.TxID)
-		txHash, err := txSvc.SignAndSend(ctx, created.TxID)
+		// Resolve chain from stored transaction and pass it to SignAndSend
+		txObj, _ := txSvc.GetByID(ctx, created.TxID)
+		chain := ""
+		if txObj != nil {
+			chain = txObj.Chain
+		}
+		txHash, err := txSvc.SignAndSend(ctx, created.TxID, chain)
 		if err != nil {
 			sug.Errorw("tx.sign_and_send.failed", "tx_id", created.TxID, "error", err)
 			return err

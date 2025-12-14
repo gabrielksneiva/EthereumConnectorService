@@ -48,10 +48,10 @@ func (s *signerFake) SignHash(ctx context.Context, hash []byte) ([]byte, error) 
 
 type senderFake struct{}
 
-func (s *senderFake) SendRawTransaction(ctx context.Context, signedTx []byte) (string, error) {
+func (s *senderFake) SendRawTransaction(ctx context.Context, chain string, signedTx []byte) (string, error) {
 	return "0xdead", nil
 }
-func (s *senderFake) SendRawTransactionHex(ctx context.Context, signedTxHex string) (string, error) {
+func (s *senderFake) SendRawTransactionHex(ctx context.Context, chain string, signedTxHex string) (string, error) {
 	return "0xdead", nil
 }
 
@@ -68,6 +68,9 @@ func (q *queryFake) GetLogs(ctx context.Context, f entity.LogFilter) ([]entity.L
 	return nil, nil
 }
 func (q *queryFake) GetBlockNumber(ctx context.Context) (uint64, error) { return 0, nil }
+func (q *queryFake) EstimateFees(ctx context.Context, chain string) (*big.Int, *big.Int, error) {
+	return big.NewInt(1), big.NewInt(2), nil
+}
 
 type publisherFake struct{}
 

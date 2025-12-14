@@ -4,6 +4,7 @@ import (
 	"EthereumConnectorService/internal/domain/entity"
 	"context"
 	"encoding/json"
+	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 )
 
@@ -205,7 +207,7 @@ func TestSendRawAndNonce(t *testing.T) {
 
 	e := New(srv.URL, nil)
 	// SendRawTransactionHex
-	h, err := e.SendRawTransactionHex(context.Background(), "0x0102")
+	h, err := e.SendRawTransactionHex(context.Background(), "", "0x0102")
 	if err != nil {
 		t.Fatalf("send raw err: %v", err)
 	}
@@ -345,7 +347,7 @@ func TestSendRawTransaction_WrapperBytes(t *testing.T) {
 	defer srv.Close()
 
 	e := New(srv.URL, nil)
-	h, err := e.SendRawTransaction(context.Background(), []byte{0x1, 0x2})
+	h, err := e.SendRawTransaction(context.Background(), "", []byte{0x1, 0x2})
 	if err != nil {
 		t.Fatalf("SendRawTransaction failed: %v", err)
 	}
@@ -476,7 +478,7 @@ func TestSendRawTransaction_ErrorEnvelope(t *testing.T) {
 	defer srv.Close()
 
 	e := New(srv.URL, nil)
-	_, err := e.SendRawTransactionHex(context.Background(), "0x0102")
+	_, err := e.SendRawTransactionHex(context.Background(), "", "0x0102")
 	if err == nil {
 		t.Fatalf("expected error from SendRawTransactionHex when RPC returns error envelope")
 	}
@@ -532,5 +534,141 @@ func TestGetLogs_WithFilterBuilding(t *testing.T) {
 	}
 	if out[0].Address != "0xabc" || out[1].Address != "0xdef" {
 		t.Fatalf("unexpected addresses: %v", out)
+	}
+}
+
+func TestHexHelpers(t *testing.T) {
+	// hexToBigInt
+	bi, err := hexToBigInt("0x0")
+	require.NoError(t, err)
+	require.Equal(t, int64(0), bi.Int64())
+
+	bi2, err := hexToBigInt("0x0a")
+	require.NoError(t, err)
+	require.Equal(t, int64(10), bi2.Int64())
+
+	// hexToUint64
+	u, err := hexToUint64("0x0")
+	require.NoError(t, err)
+	require.Equal(t, uint64(0), u)
+
+	u2, err := hexToUint64("0x10")
+	require.NoError(t, err)
+	require.Equal(t, uint64(16), u2)
+
+	// hexToBytes
+	b, err := hexToBytes("0x0102")
+	require.NoError(t, err)
+	require.Equal(t, []byte{1, 2}, b)
+
+	// big int edge: empty
+	bi3, err := hexToBigInt("")
+	require.NoError(t, err)
+	require.Equal(t, int64(0), bi3.Int64())
+
+	// large number
+	large := "0x" + big.NewInt(0).Exp(big.NewInt(2), big.NewInt(64), nil).Text(16)
+	_, _ = hexToBigInt(large)
+}
+func TestRPCWrappers_ParseErrorAndSuccess(t *testing.T) {
+	// Create a test server that responds with JSON-RPC style responses
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// read body and if it contains "bad" return invalid json
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(body), "bad") {
+			w.WriteHeader(200)
+			_, _ = w.Write([]byte("{invalid-json"))
+			return
+		}
+
+		// otherwise return a successful hex result
+		resp := map[string]interface{}{"jsonrpc": "2.0", "result": "0x1", "id": 1}
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	defer ts.Close()
+
+	c := New(ts.URL, nil)
+	require.NotNil(t, c)
+
+	// Successful call
+	var res string
+	err := c.rpcCall(context.Background(), "eth_blockNumber", []interface{}{}, &res)
+	require.NoError(t, err)
+	require.Contains(t, res, "0x1")
+
+	// Call that triggers parse error
+	var r2 string
+	err = c.rpcCall(context.Background(), "bad_method", []interface{}{map[string]string{"arg": "bad"}}, &r2)
+	require.Error(t, err)
+}
+
+func TestEstimateFees_FallbacksAndCalculation(t *testing.T) {
+	// server that returns invalid json for priority fee (to trigger tip fallback)
+	// and invalid json for block to trigger base fallback in one case, and
+	// valid values in another case
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]interface{}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		method, _ := req["method"].(string)
+		switch method {
+		case "eth_maxPriorityFeePerGas":
+			// invalid json to cause rpcCall error -> fallback tip=1
+			_, _ = w.Write([]byte("not-json"))
+			return
+		case "eth_getBlockByNumber":
+			// return a block with baseFeePerGas = 0x5
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"jsonrpc": "2.0", "id": 1, "result": map[string]interface{}{"baseFeePerGas": "0x5"}})
+			return
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"jsonrpc": "2.0", "id": 1, "result": nil})
+			return
+		}
+	}))
+	defer srv.Close()
+
+	// Case 1: priority fee call errors -> tip fallback = 1, base returned as 5 -> max = 5 + 2*1 = 7
+	c := New(srv.URL, nil)
+	tip, max, err := c.EstimateFees(context.Background(), "")
+	if err != nil {
+		t.Fatalf("EstimateFees error: %v", err)
+	}
+	if tip.Cmp(big.NewInt(1)) != 0 {
+		t.Fatalf("expected tip 1 got %v", tip)
+	}
+	// baseFee was returned as 5 so max should be 5 + 2*1 = 7
+	if max.Cmp(big.NewInt(7)) != 0 {
+		t.Fatalf("expected max 7 got %v", max)
+	}
+
+	// Case 2: simulate valid tip by tweaking the server behavior; create a new server
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]interface{}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		method, _ := req["method"].(string)
+		switch method {
+		case "eth_maxPriorityFeePerGas":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"jsonrpc": "2.0", "id": 1, "result": "0xa"})
+			return
+		case "eth_getBlockByNumber":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"jsonrpc": "2.0", "id": 1, "result": map[string]interface{}{"baseFeePerGas": "0x5"}})
+			return
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"jsonrpc": "2.0", "id": 1, "result": nil})
+			return
+		}
+	}))
+	defer srv2.Close()
+
+	c2 := New(srv2.URL, nil)
+	tip2, max2, err := c2.EstimateFees(context.Background(), "")
+	if err != nil {
+		t.Fatalf("EstimateFees error: %v", err)
+	}
+	if tip2.Cmp(big.NewInt(10)) != 0 {
+		t.Fatalf("expected tip 10 got %v", tip2)
+	}
+	// base 5 + 2*10 = 25
+	if max2.Cmp(big.NewInt(25)) != 0 {
+		t.Fatalf("expected max 25 got %v", max2)
 	}
 }

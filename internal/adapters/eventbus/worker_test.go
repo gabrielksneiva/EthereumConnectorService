@@ -92,3 +92,17 @@ func TestNewWorker_Defaults(t *testing.T) {
 		t.Fatalf("expected positive RetryBackoff, got %v", w.cfg.RetryBackoff)
 	}
 }
+
+func TestWorker_Start_SubscribeError(t *testing.T) {
+	b := NewEventBus(nil)
+	// close bus so SubscribeBuffered will error
+	_ = b.Shutdown(context.Background())
+
+	cfg := WorkerConfig{Topic: "t", BufferSize: 1}
+	// provide a function matching EventHandler signature
+	handler := func(ctx context.Context, evt entity.Event) error { return nil }
+	w := NewWorker(b, cfg, handler)
+	if err := w.Start(context.Background()); err == nil {
+		t.Fatalf("expected Start to return error when bus subscription fails")
+	}
+}

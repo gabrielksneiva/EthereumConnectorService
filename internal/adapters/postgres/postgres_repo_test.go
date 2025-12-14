@@ -496,10 +496,7 @@ func TestListPending_UnmarshalError(t *testing.T) {
 	}
 }
 
-// driverVal helper to return driver.Value for sqlmock
-type driverVal struct{ Val []byte }
-
-func (d driverVal) Value() (driver.Value, error) { return d.Val, nil }
+// (removed unused driverVal helper)
 
 func TestListPending_ReturnsTransactions(t *testing.T) {
 	sqlDB, mock, err := sqlmock.New()

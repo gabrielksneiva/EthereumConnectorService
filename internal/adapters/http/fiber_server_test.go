@@ -193,7 +193,7 @@ func TestFiberServer_StartHook(t *testing.T) {
 	}
 	// call OnStart then OnStop to exercise listen and shutdown paths
 	if err := fl.hooks[0].OnStart(context.Background()); err != nil {
-		// Listen runs in goroutine; errors are logged; treat non-nil as acceptable in CI
+		t.Logf("OnStart returned (expected non-fatal in CI): %v", err)
 	}
 	if err := fl.hooks[0].OnStop(context.Background()); err != nil {
 		t.Fatalf("OnStop failed: %v", err)

@@ -116,3 +116,35 @@ func TestWorker_Start_RetryBehavior(t *testing.T) {
 	// stop worker
 	w.Stop()
 }
+
+type fakeEvent struct{}
+
+func (f fakeEvent) Type() string {
+	return "t"
+}
+
+func (f fakeEvent) Timestamp() time.Time {
+	return time.Now()
+}
+
+func TestSubscribeBuffered_WhenClosed_ReturnsError(t *testing.T) {
+	b := NewEventBus(nil)
+	// close the bus
+	if err := b.Shutdown(context.Background()); err != nil {
+		t.Fatalf("shutdown failed: %v", err)
+	}
+	// subsequent subscribe should return an error
+	if _, _, err := b.SubscribeBuffered("t", 1); err == nil {
+		t.Fatalf("expected error when subscribing to closed bus")
+	}
+	// publish should return error when closed
+	if err := b.Publish(context.Background(), fakeEvent{}); err == nil {
+		t.Fatalf("expected publish error when closed")
+	}
+	// shutdown again should be a no-op
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if err := b.Shutdown(ctx); err != nil {
+		t.Fatalf("expected Shutdown to be idempotent, got %v", err)
+	}
+}

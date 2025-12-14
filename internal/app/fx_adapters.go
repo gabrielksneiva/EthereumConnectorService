@@ -10,6 +10,7 @@ import (
 	eth "EthereumConnectorService/internal/adapters/ethereum_rpc"
 	"EthereumConnectorService/internal/adapters/postgres"
 	wallet "EthereumConnectorService/internal/adapters/wallet"
+	"EthereumConnectorService/internal/config"
 	"EthereumConnectorService/internal/domain/ports"
 )
 
@@ -36,15 +37,34 @@ func ProvidePostgresRepo(db *sqlx.DB) (ports.TxRepositoryPort, error) {
 	return postgres.NewPostgresRepo(db), nil
 }
 
-func ProvideEthereumRPC(logger *zap.Logger) (ports.BlockchainTxSenderPort, ports.BlockchainQueryPort, error) {
-	// Try to build RPC adapter from environment; return explicit error so FX can decide.
-	client, err := eth.NewFromEnv(logger)
+func ProvideEVMRPCMap() (map[string]string, error) {
+	// Load mapping from config env helper. If empty, return nil so caller can decide fallback.
+	cfg := config.LoadFromEnv()
+	if len(cfg.ChainRPC) == 0 {
+		return nil, nil
+	}
+	return cfg.ChainRPC, nil
+}
+
+func ProvideEthereumRPC(logger *zap.Logger, mapping map[string]string) (ports.BlockchainTxSenderPort, ports.BlockchainQueryPort, error) {
+	// Try to build ChainRouter from provided mapping; return explicit error so FX can decide.
+	if len(mapping) == 0 {
+		// no mapping; fallback to single-client NewFromEnv as before
+		client, err := eth.NewFromEnv(logger)
+		if err != nil {
+			logger.Info("ethereum rpc not configured; using noop adapter", zap.Error(err))
+			noop := eth.NewNoop()
+			return noop, noop, nil
+		}
+		return client, client, nil
+	}
+	router, err := eth.NewChainRouter(mapping, logger)
 	if err != nil {
-		logger.Info("ethereum rpc not configured; using noop adapter", zap.Error(err))
+		logger.Info("failed build chain router; using noop", zap.Error(err))
 		noop := eth.NewNoop()
 		return noop, noop, nil
 	}
-	return client, client, nil
+	return router, router, nil
 }
 
 func ProvideWalletSigner() (ports.WalletSignerPort, error) {

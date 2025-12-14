@@ -43,7 +43,7 @@ func TestEthRPC_ServerResponses(t *testing.T) {
 	if n, err := client.GetNonce(context.Background(), "0x0"); err != nil || n != 2 {
 		t.Fatalf("GetNonce: err=%v n=%d", err, n)
 	}
-	if h, err := client.SendRawTransactionHex(context.Background(), "0x01"); err != nil || h != "0xfeed" {
+	if h, err := client.SendRawTransactionHex(context.Background(), "", "0x01"); err != nil || h != "0xfeed" {
 		t.Fatalf("SendRawTransactionHex: err=%v h=%s", err, h)
 	}
 }

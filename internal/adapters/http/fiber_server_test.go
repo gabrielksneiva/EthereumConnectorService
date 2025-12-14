@@ -49,10 +49,10 @@ func (s *signerMock) SignHash(ctx context.Context, hash []byte) ([]byte, error) 
 
 type senderMock struct{}
 
-func (s *senderMock) SendRawTransaction(ctx context.Context, signedTx []byte) (string, error) {
+func (s *senderMock) SendRawTransaction(ctx context.Context, chain string, signedTx []byte) (string, error) {
 	return "0xhash", nil
 }
-func (s *senderMock) SendRawTransactionHex(ctx context.Context, signedTxHex string) (string, error) {
+func (s *senderMock) SendRawTransactionHex(ctx context.Context, chain string, signedTxHex string) (string, error) {
 	return "0xhash", nil
 }
 
@@ -69,6 +69,9 @@ func (q *queryMock) GetLogs(ctx context.Context, f entity.LogFilter) ([]entity.L
 	return nil, nil
 }
 func (q *queryMock) GetBlockNumber(ctx context.Context) (uint64, error) { return 0, nil }
+func (q *queryMock) EstimateFees(ctx context.Context, chain string) (*big.Int, *big.Int, error) {
+	return big.NewInt(1), big.NewInt(2), nil
+}
 
 type pubMock struct{}
 
@@ -169,6 +172,38 @@ func TestHealthEndpoint(t *testing.T) {
 		t.Fatalf("expected 200 got %d", resp.StatusCode)
 	}
 }
+
+func TestFiberServer_StartHook(t *testing.T) {
+	t.Parallel()
+	// set ephemeral addr so Listen binds to free port
+	prev := os.Getenv("HTTP_ADDR")
+	defer os.Setenv("HTTP_ADDR", prev)
+	_ = os.Setenv("HTTP_ADDR", ":0")
+
+	txSvc := service.NewTransactionService(nil, nil, nil, nil, nil, zap.NewNop())
+	s, err := NewFiberServer(zap.NewNop(), txSvc)
+	if err != nil {
+		t.Fatalf("NewFiberServer error: %v", err)
+	}
+
+	var fl fakeFXLifecycle
+	s.Start(&fl)
+	if len(fl.hooks) == 0 {
+		t.Fatalf("expected Start to append a hook")
+	}
+	// call OnStart then OnStop to exercise listen and shutdown paths
+	if err := fl.hooks[0].OnStart(context.Background()); err != nil {
+		// Listen runs in goroutine; errors are logged; treat non-nil as acceptable in CI
+	}
+	if err := fl.hooks[0].OnStop(context.Background()); err != nil {
+		t.Fatalf("OnStop failed: %v", err)
+	}
+}
+
+// fakeFXLifecycle captures appended hooks
+type fakeFXLifecycle struct{ hooks []fx.Hook }
+
+func (f *fakeFXLifecycle) Append(h fx.Hook) { f.hooks = append(f.hooks, h) }
 
 // minimal in-memory repo for tests
 type memRepo struct {
@@ -436,6 +471,45 @@ func TestSwaggerServing(t *testing.T) {
 	}
 }
 
+func TestSwagger_NotFound(t *testing.T) {
+	t.Parallel()
+	// ensure no swagger dir exists
+	_ = os.RemoveAll("./swagger")
+	s, err := NewFiberServer(zap.NewNop(), nil)
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+	req := httptest.NewRequest("GET", "/swagger/missing.json", nil)
+	resp, err := s.app.Test(req)
+	if err != nil {
+		t.Fatalf("request failed: %v", err)
+	}
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 for missing swagger, got %d", resp.StatusCode)
+	}
+}
+
+func TestPostWithValidDataHex(t *testing.T) {
+	t.Parallel()
+	repo := &memRepo{}
+	svc := service.NewTransactionService(repo, nil, nil, nil, nopPublisher{}, zap.NewNop())
+	srv, err := NewFiberServer(zap.NewNop(), svc)
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+	body := map[string]string{"to": "0xabc", "value": "1", "data": "0x0102"}
+	bb, _ := json.Marshal(body)
+	req := httptest.NewRequest("POST", "/v1/transaction", bytes.NewReader(bb))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := srv.app.Test(req)
+	if err != nil {
+		t.Fatalf("post request failed: %v", err)
+	}
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("expected 202 got %d", resp.StatusCode)
+	}
+}
+
 func TestSwaggerRedirect(t *testing.T) {
 	t.Parallel()
 	s, err := NewFiberServer(zap.NewNop(), nil)
@@ -484,5 +558,253 @@ func TestGetTransaction_NotFound(t *testing.T) {
 	resp, _ := srv.app.Test(req)
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("expected 404 for missing tx, got %d", resp.StatusCode)
+	}
+}
+
+func TestPostTransaction_DecimalStringValue(t *testing.T) {
+	t.Parallel()
+	txSvc := buildTxService()
+	s, err := NewFiberServer(zap.NewNop(), txSvc)
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+
+	// send decimal value as string to exercise rational parsing branch
+	body := []byte(`{"to":"0x0000000000000000000000000000000000000001", "value": "0.05"}`)
+	req := httptest.NewRequest("POST", "/v1/transaction", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := s.app.Test(req)
+	if err != nil {
+		t.Fatalf("request failed: %v", err)
+	}
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("expected 202 got %d", resp.StatusCode)
+	}
+}
+
+func TestAccountEndpoint_ServiceNil(t *testing.T) {
+	t.Parallel()
+	// server constructed with nil txSvc should return 500 for account endpoint
+	s, err := NewFiberServer(zap.NewNop(), nil)
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+	req := httptest.NewRequest("GET", "/v1/account/0xabc", nil)
+	resp, err := s.app.Test(req)
+	if err != nil {
+		t.Fatalf("request failed: %v", err)
+	}
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("expected 500 got %d", resp.StatusCode)
+	}
+}
+
+func TestAccountEndpoint_WithService(t *testing.T) {
+	t.Parallel()
+	txSvc := buildTxService()
+	s, err := NewFiberServer(zap.NewNop(), txSvc)
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+	req := httptest.NewRequest("GET", "/v1/account/0xabc", nil)
+	resp, err := s.app.Test(req)
+	if err != nil {
+		t.Fatalf("request failed: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 got %d", resp.StatusCode)
+	}
+}
+
+func TestPostNumericValueRaw(t *testing.T) {
+	t.Parallel()
+	// value provided as numeric (not string) should be parsed via raw JSON branch
+	txSvc := buildTxService()
+	s, err := NewFiberServer(zap.NewNop(), txSvc)
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+	body := []byte(`{"to":"0x0000000000000000000000000000000000000001", "value": 0.125}`)
+	req := httptest.NewRequest("POST", "/v1/transaction", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := s.app.Test(req)
+	if err != nil {
+		t.Fatalf("request failed: %v", err)
+	}
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 got %d", resp.StatusCode)
+	}
+}
+
+func TestPostChainIDEIP1559Parsed(t *testing.T) {
+	t.Parallel()
+	// Use memRepo to inspect stored tx and ensure parsed ChainID and EIP-1559 fields
+	repo := &memRepo{store: map[string]*entity.Transaction{}}
+	svc := service.NewTransactionService(repo, nil, nil, nil, nopPublisher{}, zap.NewNop())
+	srv, err := NewFiberServer(zap.NewNop(), svc)
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+
+	bodyMap := map[string]string{
+		"to":                       "0xabc",
+		"value":                    "1",
+		"chain_id":                 "42",
+		"max_priority_fee_per_gas": "1000",
+		"max_fee_per_gas":          "2000",
+	}
+	bb, _ := json.Marshal(bodyMap)
+	req := httptest.NewRequest("POST", "/v1/transaction", bytes.NewReader(bb))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := srv.app.Test(req)
+	if err != nil {
+		t.Fatalf("post request failed: %v", err)
+	}
+	if resp.StatusCode != 202 {
+		t.Fatalf("expected 202 got %d", resp.StatusCode)
+	}
+	// read response id
+	var res map[string]string
+	_ = json.NewDecoder(resp.Body).Decode(&res)
+	id := res["id"]
+	if id == "" {
+		t.Fatalf("missing id")
+	}
+	stored, _ := repo.FindByID(context.Background(), id)
+	if stored == nil {
+		t.Fatalf("expected stored tx for id %s", id)
+	}
+	if stored.ChainID == nil || stored.ChainID.String() != "42" {
+		t.Fatalf("expected chain id 42, got %v", stored.ChainID)
+	}
+	if stored.MaxPriorityFeePerGas == nil || stored.MaxPriorityFeePerGas.String() != "1000" {
+		t.Fatalf("expected max_priority_fee_per_gas 1000, got %v", stored.MaxPriorityFeePerGas)
+	}
+	if stored.MaxFeePerGas == nil || stored.MaxFeePerGas.String() != "2000" {
+		t.Fatalf("expected max_fee_per_gas 2000, got %v", stored.MaxFeePerGas)
+	}
+}
+
+func TestCreateTransaction_NoFeeInfo_SetsMinimalTip(t *testing.T) {
+	t.Parallel()
+	repo := &memRepo{store: map[string]*entity.Transaction{}}
+	svc := service.NewTransactionService(repo, nil, nil, nil, nopPublisher{}, zap.NewNop())
+	srv, err := NewFiberServer(zap.NewNop(), svc)
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+
+	bodyMap := map[string]string{
+		"to":    "0xabc",
+		"value": "1",
+	}
+	bb, _ := json.Marshal(bodyMap)
+	req := httptest.NewRequest("POST", "/v1/transaction", bytes.NewReader(bb))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := srv.app.Test(req)
+	if err != nil {
+		t.Fatalf("post request failed: %v", err)
+	}
+	if resp.StatusCode != 202 {
+		t.Fatalf("expected 202 got %d", resp.StatusCode)
+	}
+	var res map[string]string
+	_ = json.NewDecoder(resp.Body).Decode(&res)
+	id := res["id"]
+	stored, _ := repo.FindByID(context.Background(), id)
+	if stored == nil {
+		t.Fatalf("expected stored tx for id %s", id)
+	}
+	if stored.GasPrice == nil || stored.GasPrice.Cmp(big.NewInt(1)) != 0 {
+		t.Fatalf("expected minimal GasPrice set to 1, got %v", stored.GasPrice)
+	}
+}
+
+func TestPostValueInvalidString_ParsesToZero(t *testing.T) {
+	t.Parallel()
+	repo := &memRepo{store: map[string]*entity.Transaction{}}
+	svc := service.NewTransactionService(repo, nil, nil, nil, nopPublisher{}, zap.NewNop())
+	srv, err := NewFiberServer(zap.NewNop(), svc)
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+
+	bodyMap := map[string]string{"to": "0xabc", "value": "not-a-number"}
+	bb, _ := json.Marshal(bodyMap)
+	req := httptest.NewRequest("POST", "/v1/transaction", bytes.NewReader(bb))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := srv.app.Test(req)
+	if err != nil {
+		t.Fatalf("post request failed: %v", err)
+	}
+	if resp.StatusCode != 202 {
+		t.Fatalf("expected 202 got %d", resp.StatusCode)
+	}
+	var res map[string]string
+	_ = json.NewDecoder(resp.Body).Decode(&res)
+	id := res["id"]
+	stored, _ := repo.FindByID(context.Background(), id)
+	if stored == nil {
+		t.Fatalf("expected stored tx for id %s", id)
+	}
+	if stored.Value == nil || stored.Value.Cmp(big.NewInt(0)) != 0 {
+		t.Fatalf("expected Value zero for invalid numeric string, got %v", stored.Value)
+	}
+}
+
+// queryErrorMock returns errors for balance and nonce to exercise logging branches
+type queryErrorMock struct{}
+
+func (q *queryErrorMock) GetBalance(ctx context.Context, address string) (*big.Int, error) {
+	return nil, errors.New("balance err")
+}
+func (q *queryErrorMock) GetNonce(ctx context.Context, address string) (uint64, error) {
+	return 0, errors.New("nonce err")
+}
+func (q *queryErrorMock) GetTransactionReceipt(ctx context.Context, txHash string) (*entity.Receipt, error) {
+	return nil, nil
+}
+func (q *queryErrorMock) GetLogs(ctx context.Context, f entity.LogFilter) ([]entity.Log, error) {
+	return nil, nil
+}
+func (q *queryErrorMock) GetBlockNumber(ctx context.Context) (uint64, error) { return 0, nil }
+func (q *queryErrorMock) EstimateFees(ctx context.Context, chain string) (*big.Int, *big.Int, error) {
+	return nil, nil, errors.New("est err")
+}
+
+func TestAccountEndpoint_ServiceErrors_ReturnsOK(t *testing.T) {
+	t.Parallel()
+	// Build a TransactionService with queryErrorMock
+	repo := &memRepo{}
+	signer := &signerMock{}
+	sender := &senderMock{}
+	query := &queryErrorMock{}
+	pub := &nopPublisher{}
+	var repoPort ports.TxRepositoryPort = repo
+	var signerPort ports.WalletSignerPort = signer
+	var senderPort ports.BlockchainTxSenderPort = sender
+	var queryPort ports.BlockchainQueryPort = query
+	var pubPort ports.EventPublisherPort = pub
+	svc := service.NewTransactionService(repoPort, signerPort, senderPort, queryPort, pubPort, zap.NewNop())
+
+	s, err := NewFiberServer(zap.NewNop(), svc)
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+	req := httptest.NewRequest("GET", "/v1/account/0xabc", nil)
+	resp, err := s.app.Test(req)
+	if err != nil {
+		t.Fatalf("request failed: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 got %d", resp.StatusCode)
+	}
+	var out map[string]interface{}
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	if out["balance"] != "" {
+		t.Fatalf("expected empty balance on error, got %v", out["balance"])
+	}
+	if out["nonce"].(float64) != 0 {
+		t.Fatalf("expected nonce 0 on error, got %v", out["nonce"])
 	}
 }

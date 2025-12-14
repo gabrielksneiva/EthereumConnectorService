@@ -124,7 +124,7 @@ func TestProvideAdaptersAndWallet(t *testing.T) {
 	}
 
 	// ProvideEthereumRPC should return adapters (uses NewFromEnv)
-	sender, query, err := ProvideEthereumRPC(nil)
+	sender, query, err := ProvideEthereumRPC(zap.NewNop(), nil)
 	if err != nil {
 		t.Fatalf("ProvideEthereumRPC returned error: %v", err)
 	}

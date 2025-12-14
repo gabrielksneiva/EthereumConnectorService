@@ -5,6 +5,8 @@ import (
 	"crypto/ecdsa"
 	"encoding/hex"
 	"fmt"
+	"math/big"
+	"os"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -20,8 +22,12 @@ type SimpleSigner struct {
 
 // NewFromEnv creates a SimpleSigner from WALLET_PRIVATE_KEY env var (hex, with or without 0x)
 func NewFromEnv() (*SimpleSigner, error) {
+	// Prefer explicit env var `WALLET_PRIVATE_KEY` (hex, with or without 0x).
+	if v := os.Getenv("WALLET_PRIVATE_KEY"); v != "" {
+		return New(v)
+	}
+	// Fallback to package test key to preserve existing behavior when env not set.
 	k := "60d370a5f1359dfdac6bb160a095cc52d2b827d824f99ebeb413af888bdeea83"
-
 	return New(k)
 }
 
@@ -48,15 +54,46 @@ func (s *SimpleSigner) SignTransaction(ctx context.Context, tx *entity.Transacti
 		a := common.HexToAddress(*tx.To)
 		to = &a
 	}
-	legacy := &types.LegacyTx{
-		Nonce:    tx.Nonce,
-		To:       to,
-		Value:    tx.Value,
-		Gas:      tx.Gas,
-		GasPrice: tx.GasPrice,
-		Data:     tx.Data,
+	// Prefer EIP-1559 DynamicFeeTx when max fee/priority are provided.
+	var unsigned *types.Transaction
+	if tx.MaxFeePerGas != nil || tx.MaxPriorityFeePerGas != nil {
+		// Ensure priority fee is non-nil and non-zero to avoid node rejection
+		tip := tx.MaxPriorityFeePerGas
+		if tip == nil || tip.Sign() == 0 {
+			tip = big.NewInt(1)
+		}
+		maxFee := tx.MaxFeePerGas
+		if maxFee == nil {
+			// conservative default: set maxFee = tip (may be insufficient if baseFee higher)
+			maxFee = new(big.Int).Set(tip)
+		}
+		dyn := &types.DynamicFeeTx{
+			ChainID:   tx.ChainID,
+			Nonce:     tx.Nonce,
+			To:        to,
+			Value:     tx.Value,
+			Gas:       tx.Gas,
+			GasTipCap: tip,
+			GasFeeCap: maxFee,
+			Data:      tx.Data,
+		}
+		unsigned = types.NewTx(dyn)
+	} else {
+		// Fallback to legacy tx. Ensure GasPrice non-nil and non-zero to avoid "tip 0" errors.
+		gp := tx.GasPrice
+		if gp == nil || gp.Sign() == 0 {
+			gp = big.NewInt(1)
+		}
+		legacy := &types.LegacyTx{
+			Nonce:    tx.Nonce,
+			To:       to,
+			Value:    tx.Value,
+			Gas:      tx.Gas,
+			GasPrice: gp,
+			Data:     tx.Data,
+		}
+		unsigned = types.NewTx(legacy)
 	}
-	unsigned := types.NewTx(legacy)
 	var signer types.Signer
 	if tx.ChainID != nil {
 		signer = types.LatestSignerForChainID(tx.ChainID)

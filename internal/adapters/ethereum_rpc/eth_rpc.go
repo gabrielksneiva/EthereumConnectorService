@@ -8,6 +8,7 @@ import (
 	"io"
 	"math/big"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -28,11 +29,11 @@ type NoopEth struct{}
 
 func NewNoop() *NoopEth { return &NoopEth{} }
 
-func (n *NoopEth) SendRawTransaction(ctx context.Context, signedTx []byte) (string, error) {
+func (n *NoopEth) SendRawTransaction(ctx context.Context, chain string, signedTx []byte) (string, error) {
 	return "", ports.ErrUnsupported
 }
 
-func (n *NoopEth) SendRawTransactionHex(ctx context.Context, signedTxHex string) (string, error) {
+func (n *NoopEth) SendRawTransactionHex(ctx context.Context, chain string, signedTxHex string) (string, error) {
 	return "", ports.ErrUnsupported
 }
 
@@ -56,9 +57,56 @@ func (n *NoopEth) GetLogs(ctx context.Context, f entity.LogFilter) ([]entity.Log
 	return nil, ports.ErrUnsupported
 }
 
-func NewFromEnv(logger *zap.Logger) (*EthRPC, error) {
-	url := "https://rpc.sepolia.dev"
+// EstimateFees returns unsupported for the noop implementation.
+func (n *NoopEth) EstimateFees(ctx context.Context, chain string) (*big.Int, *big.Int, error) {
+	return nil, nil, ports.ErrUnsupported
+}
 
+// EstimateFees queries the node for a suggested priority fee and computes a conservative
+// max fee (baseFee + 2*tip). Returns tip and maxFee in wei.
+func (e *EthRPC) EstimateFees(ctx context.Context, chain string) (*big.Int, *big.Int, error) {
+	// get suggested priority fee
+	var tipHex string
+	if err := e.rpcCall(ctx, "eth_maxPriorityFeePerGas", []interface{}{}, &tipHex); err != nil {
+		// do not fail hard; fall back to 1 wei tip
+		tipHex = "0x1"
+	}
+	tip, err := hexToBigInt(tipHex)
+	if err != nil {
+		tip = big.NewInt(1)
+	}
+
+	// get latest block to read baseFeePerGas
+	var block map[string]interface{}
+	if err := e.rpcCall(ctx, "eth_getBlockByNumber", []interface{}{"latest", false}, &block); err != nil {
+		// fallback: assume zero base fee
+		base := big.NewInt(0)
+		max := new(big.Int).Add(base, new(big.Int).Mul(tip, big.NewInt(2)))
+		return tip, max, nil
+	}
+	var baseFee *big.Int
+	if v, ok := block["baseFeePerGas"].(string); ok {
+		bf, berr := hexToBigInt(v)
+		if berr != nil {
+			baseFee = big.NewInt(0)
+		} else {
+			baseFee = bf
+		}
+	} else {
+		baseFee = big.NewInt(0)
+	}
+	// maxFee = baseFee + 2*tip
+	maxFee := new(big.Int).Add(baseFee, new(big.Int).Mul(tip, big.NewInt(2)))
+	return tip, maxFee, nil
+}
+
+func NewFromEnv(logger *zap.Logger) (*EthRPC, error) {
+	// Prefer explicit ETH_RPC_URL env var, otherwise fall back to a sensible default.
+	if u := os.Getenv("ETH_RPC_URL"); u != "" {
+		return New(u, logger), nil
+	}
+	// legacy/default: public sepolia endpoint
+	url := "https://ethereum-sepolia-rpc.publicnode.com"
 	return New(url, logger), nil
 }
 
@@ -167,12 +215,12 @@ func hexToBytes(hexs string) ([]byte, error) {
 }
 
 // --- Implementation of ports ---
-func (e *EthRPC) SendRawTransaction(ctx context.Context, signedTx []byte) (string, error) {
+func (e *EthRPC) SendRawTransaction(ctx context.Context, chain string, signedTx []byte) (string, error) {
 	hexTx := "0x" + hex.EncodeToString(signedTx)
-	return e.SendRawTransactionHex(ctx, hexTx)
+	return e.SendRawTransactionHex(ctx, "", hexTx)
 }
 
-func (e *EthRPC) SendRawTransactionHex(ctx context.Context, signedTxHex string) (string, error) {
+func (e *EthRPC) SendRawTransactionHex(ctx context.Context, chain string, signedTxHex string) (string, error) {
 	var res string
 	if err := e.rpcCall(ctx, "eth_sendRawTransaction", []interface{}{signedTxHex}, &res); err != nil {
 		return "", err

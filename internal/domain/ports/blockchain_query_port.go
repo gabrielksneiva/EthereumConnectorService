@@ -22,4 +22,9 @@ type BlockchainQueryPort interface {
 
 	// GetBlockNumber returns the latest block number.
 	GetBlockNumber(ctx context.Context) (uint64, error)
+
+	// EstimateFees returns an estimated priority fee (tip) and max fee (fee cap) in wei for
+	// EIP-1559 transactions. The `chain` parameter may be used by implementations that route
+	// multiple chains. If unsupported, return an error (e.g., ErrUnsupported).
+	EstimateFees(ctx context.Context, chain string) (*big.Int, *big.Int, error)
 }

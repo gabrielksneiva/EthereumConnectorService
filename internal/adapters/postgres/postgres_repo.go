@@ -56,7 +56,14 @@ func (r *PostgresRepo) Save(ctx context.Context, tx *entity.Transaction) error {
 	if err != nil {
 		return err
 	}
-	_, err = r.db.ExecContext(ctx, `INSERT INTO transactions (id, payload, status, tx_hash, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6)`, tx.ID, payload, tx.Status.String(), tx.TxHash, tx.CreatedAt, tx.UpdatedAt)
+	// store NULL for tx_hash when empty string to avoid violating unique constraint on empty values
+	var txHashVal interface{}
+	if tx.TxHash != "" {
+		txHashVal = tx.TxHash
+	} else {
+		txHashVal = nil
+	}
+	_, err = r.db.ExecContext(ctx, `INSERT INTO transactions (id, payload, status, tx_hash, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6)`, tx.ID, payload, tx.Status.String(), txHashVal, tx.CreatedAt, tx.UpdatedAt)
 	return err
 }
 
@@ -100,7 +107,14 @@ func (r *PostgresRepo) UpdateStatus(ctx context.Context, txID string, status ent
 	if err != nil {
 		return err
 	}
-	_, err = r.db.ExecContext(ctx, `UPDATE transactions SET payload=$1, status=$2, tx_hash=$3, updated_at=$4 WHERE id=$5`, payload, tx.Status.String(), tx.TxHash, tx.UpdatedAt, tx.ID)
+	// when updating, write NULL for tx_hash if empty to avoid storing empty string
+	var txHashVal interface{}
+	if tx.TxHash != "" {
+		txHashVal = tx.TxHash
+	} else {
+		txHashVal = nil
+	}
+	_, err = r.db.ExecContext(ctx, `UPDATE transactions SET payload=$1, status=$2, tx_hash=$3, updated_at=$4 WHERE id=$5`, payload, tx.Status.String(), txHashVal, tx.UpdatedAt, tx.ID)
 	return err
 }
 

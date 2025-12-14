@@ -24,6 +24,7 @@ var Modules = fx.Options(
 		eventbus.NewBusPublisher,
 		OpenPostgresDB,
 		ProvidePostgresRepo,
+		ProvideEVMRPCMap,
 		service.NewTransactionService,
 		ProvideEthereumRPC,
 		ProvideWalletSigner,

@@ -26,7 +26,7 @@ var Modules = fx.Options(
 		ProvidePostgresRepo,
 		ProvideEVMRPCMap,
 		service.NewTransactionService,
-		ProvideEthereumRPC,
+		ProvideEVMRPC,
 		ProvideWalletSigner,
 		httpadapter.NewFiberServer,
 	),

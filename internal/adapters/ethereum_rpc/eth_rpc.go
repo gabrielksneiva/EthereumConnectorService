@@ -18,7 +18,7 @@ import (
 	"go.uber.org/zap"
 )
 
-type EthRPC struct {
+type EvmRPC struct {
 	endpoint   string
 	httpClient *http.Client
 	logger     *zap.Logger
@@ -64,7 +64,7 @@ func (n *NoopEth) EstimateFees(ctx context.Context, chain string) (*big.Int, *bi
 
 // EstimateFees queries the node for a suggested priority fee and computes a conservative
 // max fee (baseFee + 2*tip). Returns tip and maxFee in wei.
-func (e *EthRPC) EstimateFees(ctx context.Context, chain string) (*big.Int, *big.Int, error) {
+func (e *EvmRPC) EstimateFees(ctx context.Context, chain string) (*big.Int, *big.Int, error) {
 	// get suggested priority fee
 	var tipHex string
 	if err := e.rpcCall(ctx, "eth_maxPriorityFeePerGas", []interface{}{}, &tipHex); err != nil {
@@ -100,7 +100,7 @@ func (e *EthRPC) EstimateFees(ctx context.Context, chain string) (*big.Int, *big
 	return tip, maxFee, nil
 }
 
-func NewFromEnv(logger *zap.Logger) (*EthRPC, error) {
+func NewFromEnv(logger *zap.Logger) (*EvmRPC, error) {
 	// Prefer explicit ETH_RPC_URL env var, otherwise fall back to a sensible default.
 	if u := os.Getenv("ETH_RPC_URL"); u != "" {
 		return New(u, logger), nil
@@ -110,8 +110,8 @@ func NewFromEnv(logger *zap.Logger) (*EthRPC, error) {
 	return New(url, logger), nil
 }
 
-func New(endpoint string, logger *zap.Logger) *EthRPC {
-	return &EthRPC{
+func New(endpoint string, logger *zap.Logger) *EvmRPC {
+	return &EvmRPC{
 		endpoint: endpoint,
 		httpClient: &http.Client{
 			Timeout: 10 * time.Second,
@@ -121,7 +121,7 @@ func New(endpoint string, logger *zap.Logger) *EthRPC {
 }
 
 // --- low-level JSON-RPC call ---
-func (e *EthRPC) rpcCall(ctx context.Context, method string, params interface{}, result interface{}) error {
+func (e *EvmRPC) rpcCall(ctx context.Context, method string, params interface{}, result interface{}) error {
 	reqBody := map[string]interface{}{"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
 	b, _ := json.Marshal(reqBody)
 	req, err := http.NewRequestWithContext(ctx, "POST", e.endpoint, strings.NewReader(string(b)))
@@ -215,12 +215,12 @@ func hexToBytes(hexs string) ([]byte, error) {
 }
 
 // --- Implementation of ports ---
-func (e *EthRPC) SendRawTransaction(ctx context.Context, chain string, signedTx []byte) (string, error) {
+func (e *EvmRPC) SendRawTransaction(ctx context.Context, chain string, signedTx []byte) (string, error) {
 	hexTx := "0x" + hex.EncodeToString(signedTx)
 	return e.SendRawTransactionHex(ctx, "", hexTx)
 }
 
-func (e *EthRPC) SendRawTransactionHex(ctx context.Context, chain string, signedTxHex string) (string, error) {
+func (e *EvmRPC) SendRawTransactionHex(ctx context.Context, chain string, signedTxHex string) (string, error) {
 	var res string
 	if err := e.rpcCall(ctx, "eth_sendRawTransaction", []interface{}{signedTxHex}, &res); err != nil {
 		return "", err
@@ -228,7 +228,7 @@ func (e *EthRPC) SendRawTransactionHex(ctx context.Context, chain string, signed
 	return res, nil
 }
 
-func (e *EthRPC) GetBalance(ctx context.Context, address string) (*big.Int, error) {
+func (e *EvmRPC) GetBalance(ctx context.Context, address string) (*big.Int, error) {
 	var res string
 	if err := e.rpcCall(ctx, "eth_getBalance", []interface{}{address, "latest"}, &res); err != nil {
 		return nil, err
@@ -236,7 +236,7 @@ func (e *EthRPC) GetBalance(ctx context.Context, address string) (*big.Int, erro
 	return hexToBigInt(res)
 }
 
-func (e *EthRPC) GetNonce(ctx context.Context, address string) (uint64, error) {
+func (e *EvmRPC) GetNonce(ctx context.Context, address string) (uint64, error) {
 	var res string
 	if err := e.rpcCall(ctx, "eth_getTransactionCount", []interface{}{address, "pending"}, &res); err != nil {
 		return 0, err
@@ -244,7 +244,7 @@ func (e *EthRPC) GetNonce(ctx context.Context, address string) (uint64, error) {
 	return hexToUint64(res)
 }
 
-func (e *EthRPC) GetBlockNumber(ctx context.Context) (uint64, error) {
+func (e *EvmRPC) GetBlockNumber(ctx context.Context) (uint64, error) {
 	var res string
 	if err := e.rpcCall(ctx, "eth_blockNumber", []interface{}{}, &res); err != nil {
 		return 0, err
@@ -252,7 +252,7 @@ func (e *EthRPC) GetBlockNumber(ctx context.Context) (uint64, error) {
 	return hexToUint64(res)
 }
 
-func (e *EthRPC) GetTransactionReceipt(ctx context.Context, txHash string) (*entity.Receipt, error) {
+func (e *EvmRPC) GetTransactionReceipt(ctx context.Context, txHash string) (*entity.Receipt, error) {
 	var raw map[string]interface{}
 	if err := e.rpcCall(ctx, "eth_getTransactionReceipt", []interface{}{txHash}, &raw); err != nil {
 		return nil, err
@@ -332,7 +332,7 @@ func (e *EthRPC) GetTransactionReceipt(ctx context.Context, txHash string) (*ent
 	return r, nil
 }
 
-func (e *EthRPC) GetLogs(ctx context.Context, f entity.LogFilter) ([]entity.Log, error) {
+func (e *EvmRPC) GetLogs(ctx context.Context, f entity.LogFilter) ([]entity.Log, error) {
 	// build filter object compatible with eth_getLogs
 	fr := map[string]interface{}{}
 	if len(f.Addresses) > 0 {

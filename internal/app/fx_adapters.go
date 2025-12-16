@@ -7,7 +7,7 @@ import (
 	"github.com/jmoiron/sqlx"
 	"go.uber.org/zap"
 
-	eth "EthereumConnectorService/internal/adapters/ethereum_rpc"
+	eth "EthereumConnectorService/internal/adapters/evm_rpc"
 	"EthereumConnectorService/internal/adapters/postgres"
 	wallet "EthereumConnectorService/internal/adapters/wallet"
 	"EthereumConnectorService/internal/config"
@@ -46,13 +46,13 @@ func ProvideEVMRPCMap() (map[string]string, error) {
 	return cfg.ChainRPC, nil
 }
 
-func ProvideEthereumRPC(logger *zap.Logger, mapping map[string]string) (ports.BlockchainTxSenderPort, ports.BlockchainQueryPort, error) {
+func ProvideEVMRPC(logger *zap.Logger, mapping map[string]string) (ports.BlockchainTxSenderPort, ports.BlockchainQueryPort, error) {
 	// Try to build ChainRouter from provided mapping; return explicit error so FX can decide.
 	if len(mapping) == 0 {
 		// no mapping; fallback to single-client NewFromEnv as before
 		client, err := eth.NewFromEnv(logger)
 		if err != nil {
-			logger.Info("ethereum rpc not configured; using noop adapter", zap.Error(err))
+			logger.Info("evm rpc not configured; using noop adapter", zap.Error(err))
 			noop := eth.NewNoop()
 			return noop, noop, nil
 		}
@@ -82,4 +82,4 @@ func ProvideHTTPServer() (interface{}, error) {
 }
 
 // Add these providers to Modules when ready. Example usage:
-// fx.Provide(app.OpenPostgresDB, app.ProvidePostgresRepo, app.ProvideEthereumRPC, app.ProvideWalletSigner)
+// fx.Provide(app.OpenPostgresDB, app.ProvidePostgresRepo, app.ProvideEVMRPC, app.ProvideWalletSigner)

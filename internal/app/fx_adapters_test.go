@@ -40,8 +40,8 @@ func TestProvideEVMRPCMap_Empty(t *testing.T) {
 	}
 }
 
-func TestProvideEthereumRPC_NoMapping(t *testing.T) {
-	s, q, err := ProvideEthereumRPC(zap.NewNop(), nil)
+func TestProvideEVMRPC_NoMapping(t *testing.T) {
+	s, q, err := ProvideEVMRPC(zap.NewNop(), nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -77,8 +77,8 @@ func TestProvidePostgresRepo_NilDB(t *testing.T) {
 	}
 }
 
-func TestProvideEthereumRPC_WithMapping(t *testing.T) {
-	send, query, err := ProvideEthereumRPC(zap.NewNop(), map[string]string{"X": "https://example.local"})
+func TestProvideEVMRPC_WithMapping(t *testing.T) {
+	send, query, err := ProvideEVMRPC(zap.NewNop(), map[string]string{"X": "https://example.local"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

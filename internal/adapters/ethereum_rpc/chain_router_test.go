@@ -194,7 +194,7 @@ func TestNewChainRouter_EmptyMapping(t *testing.T) {
 func TestChainRouter_ErrorPaths(t *testing.T) {
 	t.Parallel()
 	// construct router with no clients to force errors
-	cr := &ChainRouter{clients: map[string]*EthRPC{}, defaultKey: "", logger: zap.NewNop()}
+	cr := &ChainRouter{clients: map[string]*EvmRPC{}, defaultKey: "", logger: zap.NewNop()}
 
 	if _, err := cr.SendRawTransaction(context.Background(), "A", []byte{0x1}); err == nil {
 		t.Fatalf("expected error for SendRawTransaction with unknown chain")

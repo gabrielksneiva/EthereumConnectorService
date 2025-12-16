@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	eth "EthereumConnectorService/internal/adapters/ethereum_rpc"
 	"EthereumConnectorService/internal/adapters/eventbus"
+	eth "EthereumConnectorService/internal/adapters/evm_rpc"
 	wallet "EthereumConnectorService/internal/adapters/wallet"
 	"EthereumConnectorService/internal/domain/entity"
 	"EthereumConnectorService/internal/domain/ports"
@@ -125,8 +125,8 @@ func TestProvideAdaptersAndWallet(t *testing.T) {
 		t.Fatalf("expected repo instance even with nil db")
 	}
 
-	// ProvideEthereumRPC should return adapters (uses NewFromEnv)
-	sender, query, err := ProvideEthereumRPC(zap.NewNop(), nil)
+	// ProvideEVMRPC should return adapters (uses NewFromEnv)
+	sender, query, err := ProvideEVMRPC(zap.NewNop(), nil)
 	if err != nil {
 		t.Fatalf("ProvideEthereumRPC returned error: %v", err)
 	}

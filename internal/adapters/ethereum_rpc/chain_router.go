@@ -13,10 +13,10 @@ import (
 	"go.uber.org/zap"
 )
 
-// ChainRouter routes blockchain requests to per-chain EthRPC clients.
+// ChainRouter routes blockchain requests to per-chain EvmRPC clients.
 // It implements both BlockchainTxSenderPort and BlockchainQueryPort.
 type ChainRouter struct {
-	clients map[string]*EthRPC
+	clients map[string]*EvmRPC
 	// default key when chain is empty
 	defaultKey string
 	mu         sync.RWMutex
@@ -28,7 +28,7 @@ func NewChainRouter(mapping map[string]string, logger *zap.Logger) (*ChainRouter
 	if len(mapping) == 0 {
 		return nil, errors.New("no chain endpoints configured")
 	}
-	cr := &ChainRouter{clients: map[string]*EthRPC{}, logger: logger}
+	cr := &ChainRouter{clients: map[string]*EvmRPC{}, logger: logger}
 	for k, url := range mapping {
 		cr.clients[k] = New(url, logger)
 		if cr.defaultKey == "" {
@@ -38,7 +38,7 @@ func NewChainRouter(mapping map[string]string, logger *zap.Logger) (*ChainRouter
 	return cr, nil
 }
 
-func (c *ChainRouter) pick(chain string) (*EthRPC, error) {
+func (c *ChainRouter) pick(chain string) (*EvmRPC, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	if chain == "" {
